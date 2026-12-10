@@ -1,6 +1,7 @@
 import os
 import subprocess
 import re
+from domains_mgr import is_vhost_ssl_configured, toggle_apache_ssl_vhost, cleanup_apache_ssl_vhost
 
 def get_nextjs_apps():
     """
@@ -45,13 +46,15 @@ def get_nextjs_apps():
     apache_dir = '/etc/apache2/sites-available'
     if os.path.exists(apache_dir):
         for f in os.listdir(apache_dir):
+            if f.endswith('-le-ssl.conf') or not f.endswith('.conf'):
+                continue
             if f not in ['000-default.conf', 'default-ssl.conf', 'default-modsecurity.conf']:
                 filepath = os.path.join(apache_dir, f)
                 try:
                     with open(filepath, 'r') as file:
                         content = file.read()
                         if '# NEXTJS_APP' in content:
-                            domain = f.replace('.conf', '')
+                            domain = f[:-5]
                             enabled = os.path.exists(f'/etc/apache2/sites-enabled/{f}')
                             
                             # Extract port
@@ -73,10 +76,9 @@ def get_nextjs_apps():
                 except Exception:
                     pass
 
-    # Check SSL
-    for domain in grouped_apps:
-        if os.path.exists(f'/etc/letsencrypt/live/{domain}/fullchain.pem'):
-            grouped_apps[domain]['has_ssl'] = True
+    # Check SSL against actual active webserver config (not just leftover cert files)
+    for domain, data in grouped_apps.items():
+        data['has_ssl'] = is_vhost_ssl_configured(domain, data.get('config_paths'))
 
     return list(grouped_apps.values())
 
@@ -206,6 +208,7 @@ def toggle_nextjs_app(domain, enable):
         try:
             cmd = ['a2ensite', f"{domain}.conf"] if enable else ['a2dissite', f"{domain}.conf"]
             subprocess.run(cmd, check=True, capture_output=True)
+            toggle_apache_ssl_vhost(domain, enable)
             subprocess.run(['systemctl', 'reload', 'apache2'], check=True)
             successes.append("Apache")
         except Exception as e:
@@ -226,11 +229,12 @@ def delete_nextjs_app(domain):
     # Check Nginx
     nginx_avail = f'/etc/nginx/sites-available/{domain}'
     nginx_enabled = f'/etc/nginx/sites-enabled/{domain}'
-    if os.path.exists(nginx_avail):
+    if os.path.exists(nginx_avail) or os.path.lexists(nginx_enabled):
         try:
-            if os.path.exists(nginx_enabled):
+            if os.path.lexists(nginx_enabled):
                 os.remove(nginx_enabled)
-            os.remove(nginx_avail)
+            if os.path.exists(nginx_avail):
+                os.remove(nginx_avail)
             subprocess.run(['systemctl', 'reload', 'nginx'], check=True)
             deleted.append("Nginx")
         except Exception as e:
@@ -238,10 +242,13 @@ def delete_nextjs_app(domain):
 
     # Check Apache
     apache_avail = f'/etc/apache2/sites-available/{domain}.conf'
-    if os.path.exists(apache_avail):
+    apache_ssl_avail = f'/etc/apache2/sites-available/{domain}-le-ssl.conf'
+    if os.path.exists(apache_avail) or os.path.exists(apache_ssl_avail):
         try:
-            subprocess.run(['a2dissite', f"{domain}.conf"], check=True, capture_output=True)
-            os.remove(apache_avail)
+            if os.path.exists(apache_avail):
+                subprocess.run(['a2dissite', f"{domain}.conf"], check=False, capture_output=True)
+                os.remove(apache_avail)
+            cleanup_apache_ssl_vhost(domain)
             subprocess.run(['systemctl', 'reload', 'apache2'], check=True)
             deleted.append("Apache")
         except Exception as e:

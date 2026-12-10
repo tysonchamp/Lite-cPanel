@@ -104,6 +104,8 @@
                                             <input type="hidden" name="action" value="ssl_generate">
                                             <button type="submit" class="btn btn-sm btn-outline-primary" title="Generate SSL"><i class="fas fa-shield-alt"></i></button>
                                             {% endif %}
+                                        </form>
+
                                         <!-- Git Pull Action -->
                                         <form method="POST" action="{{ url_for('cicd_quick_pull') }}" class="mb-0">
                                             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">

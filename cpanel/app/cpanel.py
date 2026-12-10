@@ -718,7 +718,7 @@ def api_service_restart():
     else:
         return jsonify({'success': False, 'message': f'Crash/Timeout: {res.stderr}'})
 
-from domains_mgr import get_virtual_hosts, add_virtual_host, toggle_virtual_host, get_port80_webserver, delete_virtual_host
+from domains_mgr import get_virtual_hosts, add_virtual_host, toggle_virtual_host, get_port80_webserver, delete_virtual_host, generate_domain_ssl
 
 @app.route('/domains', methods=['GET', 'POST'])
 @login_required
@@ -761,35 +761,15 @@ def domains():
                 flash(message, 'danger')
 
         elif action == 'ssl_generate':
-            domain = request.form.get('domain')
+            domain = (request.form.get('domain') or '').strip()
             servers = request.form.get('servers', '')
-            import subprocess
+            v, e = validate_input(domain, 'domain')
+            if not v:
+                flash(f"Validation failed: {e}", "danger")
+                return redirect(url_for('domains'))
             try:
-                # Automatically choose plugin based on which webserver is on port 80
-                detected = get_port80_webserver(domain)
-                if detected == 'nginx':
-                    plugin = '--nginx'
-                elif detected == 'apache':
-                    plugin = '--apache'
-                else:
-                    # Fallback to existing heuristic if config inspection fails
-                    plugin = '--nginx' if 'Nginx' in servers and 'Apache' not in servers else '--apache'
-                
-                logging.info(f"Generating SSL for {domain} using {plugin} (detected: {detected})")
-                
-                # Build domain list - only include www if it actually resolves
-                domain_args = ['-d', domain]
-                if check_dns_resolution(f"www.{domain}"):
-                    domain_args.extend(['-d', f'www.{domain}'])
-                else:
-                    logging.info(f"Skipping www.{domain} as it does not resolve in DNS.")
-
-                cmd = ['certbot', plugin] + domain_args + ['--non-interactive', '--agree-tos', '-m', f'admin@{domain}']
-                result = subprocess.run(cmd, capture_output=True, text=True)
-                if result.returncode == 0:
-                    flash(f"SSL Certificate generated successfully for {domain}!", 'success')
-                else:
-                    flash(f"SSL Generation failed: {result.stderr}", 'danger')
+                success, msg = generate_domain_ssl(domain, servers)
+                flash(msg, 'success' if success else 'danger')
             except Exception as e:
                 flash(f"Error during SSL setup: {str(e)}", 'danger')
 
@@ -857,32 +837,15 @@ def nextjs():
                 flash(message, 'danger')
 
         elif action == 'ssl_generate':
-            domain = request.form.get('domain')
+            domain = (request.form.get('domain') or '').strip()
             servers = request.form.get('servers', '')
-            import subprocess
+            v, e = validate_input(domain, 'domain')
+            if not v:
+                flash(f"Validation failed: {e}", "danger")
+                return redirect(url_for('nextjs'))
             try:
-                # Automatically choose plugin based on which webserver is on port 80
-                detected = get_port80_webserver(domain)
-                if detected == 'nginx':
-                    plugin = '--nginx'
-                elif detected == 'apache':
-                    plugin = '--apache'
-                else:
-                    plugin = '--nginx' if 'Nginx' in servers and 'Apache' not in servers else '--apache'
-                
-                logging.info(f"Generating SSL (Next.js) for {domain} using {plugin} (detected: {detected})")
-                
-                # Build domain list - only include www if it actually resolves
-                domain_args = ['-d', domain]
-                if check_dns_resolution(f"www.{domain}"):
-                    domain_args.extend(['-d', f'www.{domain}'])
-                
-                cmd = ['certbot', plugin] + domain_args + ['--non-interactive', '--agree-tos', '-m', f'admin@{domain}']
-                result = subprocess.run(cmd, capture_output=True, text=True)
-                if result.returncode == 0:
-                    flash(f"SSL Certificate generated successfully for {domain}!", 'success')
-                else:
-                    flash(f"SSL Generation failed: {result.stderr}", 'danger')
+                success, msg = generate_domain_ssl(domain, servers)
+                flash(msg, 'success' if success else 'danger')
             except Exception as e:
                 flash(f"Error during SSL setup: {str(e)}", 'danger')
 
@@ -958,28 +921,15 @@ def docker_route():
             flash(msg, 'success' if success else 'danger')
             
         elif action == 'ssl_generate':
-            domain = request.form.get('domain')
+            domain = (request.form.get('domain') or '').strip()
             servers = request.form.get('servers', '')
-            import subprocess
+            v, e = validate_input(domain, 'domain')
+            if not v:
+                flash(f"Validation failed: {e}", "danger")
+                return redirect(url_for('docker_route'))
             try:
-                detected = get_port80_webserver(domain)
-                if detected == 'nginx':
-                    plugin = '--nginx'
-                elif detected == 'apache':
-                    plugin = '--apache'
-                else:
-                    plugin = '--nginx' if 'Nginx' in servers and 'Apache' not in servers else '--apache'
-                
-                domain_args = ['-d', domain]
-                if check_dns_resolution(f"www.{domain}"):
-                    domain_args.extend(['-d', f'www.{domain}'])
-                
-                cmd = ['certbot', plugin] + domain_args + ['--non-interactive', '--agree-tos', '-m', f'admin@{domain}']
-                result = subprocess.run(cmd, capture_output=True, text=True)
-                if result.returncode == 0:
-                    flash(f"SSL Certificate generated successfully for {domain}!", 'success')
-                else:
-                    flash(f"SSL Generation failed: {result.stderr}", 'danger')
+                success, msg = generate_domain_ssl(domain, servers)
+                flash(msg, 'success' if success else 'danger')
             except Exception as e:
                 flash(f"Error during SSL setup: {str(e)}", 'danger')
                 

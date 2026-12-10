@@ -1,5 +1,147 @@
 import os
+import re
+import logging
 import subprocess
+
+
+def _strip_comments(content):
+    """Removes # comment text from Nginx/Apache config content for directive checks."""
+    return "\n".join(line.split('#', 1)[0] for line in content.splitlines())
+
+
+def is_vhost_ssl_configured(domain, config_paths=None):
+    """
+    Returns True only when BOTH an active webserver vhost for `domain` is configured
+    to serve HTTPS on port 443 AND the referenced SSL certificate file exists.
+    Prevents leftover certificates in /etc/letsencrypt/live/ from falsely marking a
+    newly created HTTP-only virtual host as secured.
+    """
+    config_paths = config_paths or {}
+
+    # 1. Inspect Nginx vhost config
+    nginx_path = config_paths.get('Nginx') or f'/etc/nginx/sites-available/{domain}'
+    if os.path.exists(nginx_path):
+        try:
+            with open(nginx_path, 'r') as f:
+                raw = _strip_comments(f.read())
+            has_443 = bool(re.search(r'\blisten\s+(?:\[::\]:|\*:)?443\b', raw))
+            cert_match = re.search(r'\bssl_certificate\s+([^;\s]+)\s*;', raw)
+            if has_443 and cert_match:
+                cert_file = cert_match.group(1).strip('"\'')
+                if os.path.exists(cert_file):
+                    return True
+        except Exception:
+            pass
+
+    # 2. Inspect Apache vhost configs ({domain}-le-ssl.conf or {domain}.conf)
+    apache_candidates = []
+    ssl_conf = f'/etc/apache2/sites-available/{domain}-le-ssl.conf'
+    if os.path.exists(ssl_conf):
+        apache_candidates.append(ssl_conf)
+
+    apache_main = config_paths.get('Apache') or f'/etc/apache2/sites-available/{domain}.conf'
+    if os.path.exists(apache_main):
+        apache_candidates.append(apache_main)
+
+    for conf_path in apache_candidates:
+        try:
+            with open(conf_path, 'r') as f:
+                raw = _strip_comments(f.read())
+            has_443 = bool(re.search(r'<VirtualHost\s+[^>]*:443\b', raw, re.I))
+            cert_match = re.search(r'\bSSLCertificateFile\s+([^\s]+)', raw, re.I)
+            if has_443 and cert_match:
+                cert_file = cert_match.group(1).strip('"\'')
+                if os.path.exists(cert_file):
+                    return True
+        except Exception:
+            pass
+
+    return False
+
+
+def toggle_apache_ssl_vhost(domain, enable):
+    """Enables or disables Certbot's Apache SSL virtual host if it exists."""
+    ssl_conf = f'/etc/apache2/sites-available/{domain}-le-ssl.conf'
+    if os.path.exists(ssl_conf):
+        cmd = ['a2ensite', f"{domain}-le-ssl.conf"] if enable else ['a2dissite', f"{domain}-le-ssl.conf"]
+        subprocess.run(cmd, check=False, capture_output=True)
+
+
+def cleanup_apache_ssl_vhost(domain):
+    """Disables and removes Certbot's Apache SSL virtual host if it exists."""
+    ssl_avail = f'/etc/apache2/sites-available/{domain}-le-ssl.conf'
+    ssl_enabled = f'/etc/apache2/sites-enabled/{domain}-le-ssl.conf'
+    removed = False
+    if os.path.lexists(ssl_enabled):
+        subprocess.run(['a2dissite', f"{domain}-le-ssl.conf"], check=False, capture_output=True)
+        if os.path.lexists(ssl_enabled):
+            try:
+                os.remove(ssl_enabled)
+            except Exception:
+                pass
+        removed = True
+    if os.path.exists(ssl_avail):
+        try:
+            os.remove(ssl_avail)
+            removed = True
+        except Exception:
+            pass
+    return removed
+
+
+def generate_domain_ssl(domain, servers=''):
+    """
+    Generates or re-installs a Let's Encrypt SSL certificate for `domain` on the
+    webserver serving port 80, preserving existing valid certs without rate-limit waste.
+    """
+    from security_mgr import check_dns_resolution
+
+    detected = get_port80_webserver(domain)
+    if detected == 'nginx':
+        plugin = '--nginx'
+    elif detected == 'apache':
+        plugin = '--apache'
+    else:
+        plugin = '--nginx' if 'Nginx' in servers and 'Apache' not in servers else '--apache'
+
+    logging.info(f"Generating SSL for {domain} using {plugin} (detected: {detected})")
+
+    domain_args = ['-d', domain]
+    if check_dns_resolution(f"www.{domain}"):
+        domain_args.extend(['-d', f'www.{domain}'])
+    else:
+        logging.info(f"Skipping www.{domain} as it does not resolve in DNS.")
+
+    cmd = [
+        'certbot', plugin
+    ] + domain_args + [
+        '--non-interactive',
+        '--keep-until-expiring',
+        '--reinstall',
+        '--expand',
+        '--agree-tos',
+        '-m', f'admin@{domain}'
+    ]
+    result = subprocess.run(cmd, capture_output=True, text=True)
+    if result.returncode == 0:
+        return True, f"SSL Certificate generated successfully for {domain}!"
+
+    # Fallback: if a valid cert already exists on disk (e.g. previously issued for
+    # another domain list/subset such as Docker Proxy), install it into the new vhost.
+    cert_path = f'/etc/letsencrypt/live/{domain}/fullchain.pem'
+    if os.path.exists(cert_path):
+        install_cmd = [
+            'certbot', 'install', plugin,
+            '--cert-name', domain,
+            '--non-interactive'
+        ]
+        install_res = subprocess.run(install_cmd, capture_output=True, text=True)
+        if install_res.returncode == 0:
+            return True, f"Existing SSL Certificate installed successfully for {domain}!"
+
+    err = (result.stderr or result.stdout or '').strip()
+    return False, f"SSL Generation failed: {err}"
+
 
 def get_virtual_hosts(include_docker_domains=False):
     """
@@ -40,8 +182,10 @@ def get_virtual_hosts(include_docker_domains=False):
     apache_dir = '/etc/apache2/sites-available'
     if os.path.exists(apache_dir):
         for f in os.listdir(apache_dir):
+            if f.endswith('-le-ssl.conf') or not f.endswith('.conf'):
+                continue
             if f not in ['000-default.conf', 'default-ssl.conf', 'default-modsecurity.conf']:
-                domain = f.replace('.conf', '')
+                domain = f[:-5]
                 enabled = os.path.exists(f'/etc/apache2/sites-enabled/{f}')
                 if domain not in grouped_vhosts:
                     grouped_vhosts[domain] = {
@@ -55,10 +199,9 @@ def get_virtual_hosts(include_docker_domains=False):
                 grouped_vhosts[domain]['config_paths']['Apache'] = os.path.join(apache_dir, f)
                 grouped_vhosts[domain]['enabled'] = grouped_vhosts[domain]['enabled'] or enabled
 
-    # Check SSL
-    for domain in grouped_vhosts:
-        if os.path.exists(f'/etc/letsencrypt/live/{domain}/fullchain.pem'):
-            grouped_vhosts[domain]['has_ssl'] = True
+    # Check SSL against actual active webserver config (not just leftover cert files)
+    for domain, data in grouped_vhosts.items():
+        data['has_ssl'] = is_vhost_ssl_configured(domain, data.get('config_paths'))
 
     # Next.js / Docker App Filtering
     # Always filter out Next.js app domains from any non-Domains-page context.
@@ -136,6 +279,7 @@ def toggle_virtual_host(domain, enable):
         try:
             cmd = ['a2ensite', f"{domain}.conf"] if enable else ['a2dissite', f"{domain}.conf"]
             subprocess.run(cmd, check=True, capture_output=True)
+            toggle_apache_ssl_vhost(domain, enable)
             subprocess.run(['systemctl', 'reload', 'apache2'], check=True)
             successes.append("Apache")
         except Exception as e:
@@ -159,7 +303,7 @@ def delete_virtual_host(domain):
     # Nginx
     nginx_avail = f'/etc/nginx/sites-available/{domain}'
     nginx_enabled = f'/etc/nginx/sites-enabled/{domain}'
-    if os.path.exists(nginx_enabled):
+    if os.path.lexists(nginx_enabled):
         try:
             os.remove(nginx_enabled)
         except Exception as e:
@@ -174,7 +318,7 @@ def delete_virtual_host(domain):
     # Apache
     apache_avail = f'/etc/apache2/sites-available/{domain}.conf'
     apache_enabled = f'/etc/apache2/sites-enabled/{domain}.conf'
-    if os.path.exists(apache_enabled):
+    if os.path.lexists(apache_enabled):
         try:
             subprocess.run(['a2dissite', f"{domain}.conf"], check=False, capture_output=True)
         except Exception as e:
@@ -185,6 +329,9 @@ def delete_virtual_host(domain):
             successes.append("Apache config removed")
         except Exception as e:
             errors.append(f"Apache config remove: {str(e)}")
+
+    if cleanup_apache_ssl_vhost(domain):
+        successes.append("Apache SSL config removed")
 
     # Reload services if any configs were removed
     if successes:
