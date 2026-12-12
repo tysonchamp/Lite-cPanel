@@ -1899,7 +1899,7 @@ def _datetimeformat(ts):
     except Exception:
         return ''
 
-from filemanager_mgr import list_dir, read_file, write_file, create_folder, rename_entry, delete_entry, save_upload, compress_entries, decompress_entry, is_archive
+from filemanager_mgr import list_dir, read_file, write_file, create_folder, rename_entry, delete_entry, delete_entries, save_upload, compress_entries, decompress_entry, is_archive
 
 @app.route('/filemanager', methods=['GET', 'POST'], strict_slashes=False)
 @login_required
@@ -1929,12 +1929,13 @@ def filemanager_route():
             return redirect(url_for('filemanager_route') + f'?path={quote(upload_path)}')
 
         elif action == 'compress':
+            target_dir = request.form.get('path', path)
             names = request.form.getlist('names')
             archive_name = request.form.get('archive_name', 'archive')
             fmt = request.form.get('fmt', 'zip')
-            ok, msg = compress_entries(path, names, archive_name, fmt)
+            ok, msg = compress_entries(target_dir, names, archive_name, fmt)
             flash(msg, 'success' if ok else 'danger')
-            return redirect(url_for('filemanager_route') + f'?path={quote(path)}')
+            return redirect(url_for('filemanager_route') + f'?path={quote(target_dir)}')
 
         elif action == 'extract':
             ok, msg = decompress_entry(request.form.get('path', ''), os.path.dirname(request.form.get('path', '')))
@@ -1950,6 +1951,13 @@ def filemanager_route():
             ok, msg = delete_entry(request.form.get('path', ''))
             flash(msg, 'success' if ok else 'danger')
             return redirect(url_for('filemanager_route') + f'?path={quote(redirect_path)}')
+
+        elif action == 'bulk_delete':
+            target_dir = request.form.get('path', path)
+            names = request.form.getlist('names')
+            ok, msg = delete_entries(target_dir, names)
+            flash(msg, 'success' if ok else 'danger')
+            return redirect(url_for('filemanager_route') + f'?path={quote(target_dir)}')
 
         elif action == 'save':
             ok, msg = write_file(request.form.get('path', ''), request.form.get('content', ''))

@@ -105,7 +105,9 @@ def delete_entry(path):
     if not safe or safe == '/':
         return False, "Invalid path."
     try:
-        if os.path.isdir(safe):
+        if os.path.islink(path):
+            os.unlink(path)
+        elif os.path.isdir(safe):
             shutil.rmtree(safe)
         else:
             os.remove(safe)
@@ -114,6 +116,48 @@ def delete_entry(path):
         return False, "Permission denied."
     except Exception as e:
         return False, str(e)
+
+def delete_entries(parent, names):
+    """Bulk-delete selected files/folders inside parent directory."""
+    safe_parent = _safe_path(parent)
+    if not safe_parent or not os.path.isdir(safe_parent):
+        return False, "Invalid path."
+
+    if not names:
+        return False, "No files or folders selected."
+
+    deleted_count = 0
+    errors = []
+
+    for name in names:
+        clean_name = os.path.basename(name or '')
+        if not clean_name or clean_name in ('.', '..'):
+            errors.append(f"Invalid item: {name}")
+            continue
+
+        full = os.path.join(safe_parent, clean_name)
+        if os.path.islink(full):
+            try:
+                os.unlink(full)
+                deleted_count += 1
+            except Exception as e:
+                errors.append(f"{clean_name}: {e}")
+            continue
+
+        if not os.path.exists(full):
+            errors.append(f"Not found: {clean_name}")
+            continue
+
+        ok, msg = delete_entry(full)
+        if ok:
+            deleted_count += 1
+        else:
+            errors.append(f"{clean_name}: {msg}")
+
+    if errors:
+        prefix = f"Deleted {deleted_count} item(s), {len(errors)} failed" if deleted_count else "Bulk delete failed"
+        return False, f"{prefix}: {'; '.join(errors[:3])}"
+    return True, f"Deleted {deleted_count} item(s) successfully."
 
 def save_upload(parent, file_storage):
     safe_parent = _safe_path(parent)
@@ -134,8 +178,11 @@ def save_upload(parent, file_storage):
 def compress_entries(parent, names, archive_name, fmt):
     """Compress selected files/folders into an archive inside parent dir."""
     safe_parent = _safe_path(parent)
-    if not safe_parent:
+    if not safe_parent or not os.path.isdir(safe_parent):
         return False, "Invalid path."
+
+    if not names:
+        return False, "No files or folders selected."
 
     archive_name = os.path.basename(archive_name)
     if not archive_name:
@@ -148,7 +195,8 @@ def compress_entries(parent, names, archive_name, fmt):
         safe = _safe_path(full)
         if not safe or not os.path.exists(safe):
             return False, f"Invalid or missing: {name}"
-        targets.append(os.path.basename(safe))
+        t_name = os.path.basename(safe)
+        targets.append(f"./{t_name}" if t_name.startswith('-') else t_name)
 
     dest = os.path.join(safe_parent, archive_name)
 
@@ -156,7 +204,26 @@ def compress_entries(parent, names, archive_name, fmt):
         if fmt == 'zip':
             if not archive_name.endswith('.zip'):
                 dest += '.zip'
-            cmd = ['zip', '-r', dest] + targets
+            if shutil.which('zip'):
+                cmd = ['zip', '-r', dest] + targets
+            else:
+                # Fallback to Python's zipfile when the 'zip' CLI utility is not installed
+                import zipfile
+                with zipfile.ZipFile(dest, 'w', zipfile.ZIP_DEFLATED) as zf:
+                    for t in targets:
+                        rel_root = t[2:] if t.startswith('./') else t
+                        src = os.path.join(safe_parent, rel_root)
+                        if os.path.isdir(src):
+                            for root, dirs, files in os.walk(src):
+                                if not files and not dirs:
+                                    arc_dir = os.path.relpath(root, safe_parent) + '/'
+                                    zf.write(root, arc_dir)
+                                for f in files:
+                                    full_f = os.path.join(root, f)
+                                    zf.write(full_f, os.path.relpath(full_f, safe_parent))
+                        else:
+                            zf.write(src, os.path.relpath(src, safe_parent))
+                return True, f"Archive created: {os.path.basename(dest)}"
         elif fmt == 'tar.gz':
             if not archive_name.endswith('.tar.gz'):
                 dest += '.tar.gz'

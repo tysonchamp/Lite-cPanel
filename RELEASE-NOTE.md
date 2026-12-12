@@ -1,5 +1,29 @@
 # Updates:
 
+
+## 12.12.2026 (File Manager Compression Fix & Bulk Delete)
+
+1. **File Manager Compression Path Fix**: Fixed an issue where compressing files or folders only worked inside `/var/www/html` by reading the active directory from the submitted form data (`request.form['path']`) instead of the URL query parameter.
+2. **Compression Resilience & Filename Safety**: Added a built-in Python `zipfile` fallback when the `zip` CLI package is not installed, guarded filenames starting with `-`, and replaced HTML string interpolation in the Compress modal with safe DOM element creation.
+3. **Bulk Delete**: Added a **Delete Selected** toolbar action (`bulk_delete` / `delete_entries()`) to select and delete multiple files, folders, and symlinks at once (safely unlinking symlinks without touching symlink targets).
+
+## 10.12.2026 (SSL Vhost Verification & Certificate Reinstall)
+
+1. **Accurate Vhost SSL Detection**: Replaced certificate-only file checks with [`is_vhost_ssl_configured()`](cpanel/app/domains_mgr.py) across Domains, Docker Proxy, and Next.js managers so SSL status reflects whether port `443` is actually configured in Nginx/Apache rather than leftover files in `/etc/letsencrypt/live/`.
+2. **Certificate Reuse & Reinstall**: Centralized SSL generation in [`generate_domain_ssl()`](cpanel/app/domains_mgr.py) using `--keep-until-expiring --reinstall --expand` (with `certbot install --cert-name` fallback), resolving `ERR_CERT_COMMON_NAME_INVALID` fallback issues when moving or recreating domains without wasting Let's Encrypt rate limits.
+3. **Apache SSL Vhost Cleanup & Template Fixes**: Added automatic toggle/cleanup of Certbot `*-le-ssl.conf` configs on domain deletion, excluded `*-le-ssl.conf` from duplicate domain listings, and closed unclosed `<form>` tags in the Domains, Docker, and Next.js action toolbars.
+
+## 10.11.2026 (Database Remote User & Docker Compose Fixes)
+
+1. **MySQL/MariaDB Remote User (`%`) Password Fix**: Fixed a `500 Internal Server Error` when changing passwords or attaching users with the remote wildcard host (`%`) by escaping `%` (`%%`) in PyMySQL parameterized SQL templates and adding a `SET PASSWORD` fallback.
+2. **Docker Compose V1/V2 & Missing Binary Handling**: Improved CI/CD Docker deployments to detect both `docker compose` (V2 plugin) and `docker-compose` (V1) and provide clear install instructions in deployment logs when Docker is not installed.
+
+## 29.10.2026 (CI/CD Permissions, Dynamic PHP-FPM & Documentation)
+
+1. **Dynamic PHP-FPM Detection**: Replaced static PHP version lists in CI/CD deployments with dynamic `systemctl` unit discovery and `reload`/`restart` fallback to clear PHP OPCache cleanly.
+2. **Automated FTP & Web Permission Sync**: Added automatic ownership and permission alignment (`770`/`660` with SetGID matching the target directory's FTP user or `www-data`) after Git sync and build steps.
+3. **Existing Directory Git Sync & Guide**: Updated CI/CD Git synchronization to `checkout -f -B` + `reset --hard` for adopting pre-existing production folders, and added [GIT-CICD.md](GIT-CICD.md) covering Next.js, Docker, and Laravel/PHP setups.
+
 ## 28.10.2026 (Git CI/CD & Automated Continuous Deployment)
 
 1. **Continuous Deployment (Vercel-like)**: Added automated Git push-to-deploy webhooks supporting GitHub, GitLab, and custom Git providers for Next.js apps, Docker containers, and traditional PHP/HTML domains.

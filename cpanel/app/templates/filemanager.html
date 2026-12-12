@@ -30,6 +30,8 @@
       Upload</button>
     <button class="btn btn-sm btn-outline-warning" id="compressBtn" onclick="showCompressModal()" disabled><i
         class="fas fa-file-archive me-1"></i> Compress</button>
+    <button class="btn btn-sm btn-outline-danger" id="bulkDeleteBtn" onclick="confirmBulkDelete()" disabled><i
+        class="fas fa-trash me-1"></i> Delete Selected</button>
     <a href="{{ url_for('filemanager_route') }}?path={{ parent_path }}"
       class="btn btn-sm btn-outline-secondary {% if current_path == '/' %}disabled{% endif %}">
       <i class="fas fa-arrow-up me-1"></i> Up
@@ -235,6 +237,14 @@
   <input type="hidden" name="redirect_path" value="{{ current_path }}">
 </form>
 
+<!-- Bulk Delete Form (hidden) -->
+<form method="POST" action="{{ url_for('filemanager_route') }}" id="bulkDeleteForm">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <input type="hidden" name="action" value="bulk_delete">
+  <input type="hidden" name="path" value="{{ current_path }}">
+  <div id="bulkDeleteNamesContainer"></div>
+</form>
+
 <!-- Extract Form (hidden) -->
 <form method="POST" action="{{ url_for('filemanager_route') }}" id="extractForm">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -276,25 +286,49 @@
   // Select all / row checkboxes
   document.getElementById('selectAll').addEventListener('change', function () {
     document.querySelectorAll('.row-check').forEach(c => c.checked = this.checked);
-    updateCompressBtn();
+    updateSelectionBtns();
   });
-  document.querySelectorAll('.row-check').forEach(c => c.addEventListener('change', updateCompressBtn));
+  document.querySelectorAll('.row-check').forEach(c => c.addEventListener('change', updateSelectionBtns));
 
-  function updateCompressBtn() {
-    const any = [...document.querySelectorAll('.row-check')].some(c => c.checked);
+  function getSelectedNames() {
+    return [...document.querySelectorAll('.row-check:checked')].map(c => c.value);
+  }
+
+  function updateSelectionBtns() {
+    const any = getSelectedNames().length > 0;
     document.getElementById('compressBtn').disabled = !any;
+    document.getElementById('bulkDeleteBtn').disabled = !any;
+  }
+
+  function populateNamesContainer(containerId, names) {
+    const container = document.getElementById(containerId);
+    container.innerHTML = '';
+    names.forEach(n => {
+      const inp = document.createElement('input');
+      inp.type = 'hidden';
+      inp.name = 'names';
+      inp.value = n;
+      container.appendChild(inp);
+    });
   }
 
   function showNewFolderModal() { new bootstrap.Modal(document.getElementById('newFolderModal')).show(); }
   function showUploadModal() { new bootstrap.Modal(document.getElementById('uploadModal')).show(); }
 
   function showCompressModal() {
-    const checked = [...document.querySelectorAll('.row-check:checked')].map(c => c.value);
+    const checked = getSelectedNames();
     if (!checked.length) return;
-    const container = document.getElementById('compressNamesContainer');
-    container.innerHTML = checked.map(n => `<input type="hidden" name="names" value="${n}">`).join('');
+    populateNamesContainer('compressNamesContainer', checked);
     document.getElementById('archiveNameInput').value = checked.length === 1 ? checked[0] : 'archive';
     new bootstrap.Modal(document.getElementById('compressModal')).show();
+  }
+
+  function confirmBulkDelete() {
+    const checked = getSelectedNames();
+    if (!checked.length) return;
+    if (!confirm(`Delete ${checked.length} selected item(s)? This cannot be undone.`)) return;
+    populateNamesContainer('bulkDeleteNamesContainer', checked);
+    document.getElementById('bulkDeleteForm').submit();
   }
 
   function showRenameModal(path, name) {
