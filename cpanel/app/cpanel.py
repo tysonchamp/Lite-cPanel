@@ -983,7 +983,7 @@ def cron():
     cron_jobs = get_cron_jobs()
     return render_template('cron.html', cron_jobs=cron_jobs)
 
-from backup_mgr import get_backup_settings, save_backup_settings, trigger_manual_backup, get_local_backups, delete_local_backup
+from backup_mgr import get_backup_settings, save_backup_settings, trigger_manual_backup, get_local_backups, delete_local_backup, get_backup_schedule_presets, ALLOWED_BACKUP_CRONS
 
 @app.route('/backups', methods=['GET', 'POST'])
 @login_required
@@ -992,6 +992,14 @@ def backups():
         action = request.form.get('action')
         
         if action == 'save_settings':
+            raw_s3_ret = (request.form.get('s3_retention_days') or '').strip()
+            s3_retention_days = ''
+            if raw_s3_ret:
+                try:
+                    s3_retention_days = max(0, int(raw_s3_ret))
+                except ValueError:
+                    s3_retention_days = ''
+
             settings = {
                 'local_enabled': request.form.get('local_enabled') == 'yes',
                 'ftp_enabled': request.form.get('ftp_enabled') == 'yes',
@@ -1004,9 +1012,11 @@ def backups():
                 's3_endpoint': request.form.get('s3_endpoint', ''),
                 's3_access_key': request.form.get('s3_access_key', ''),
                 's3_secret_key': request.form.get('s3_secret_key', ''),
-                's3_bucket': request.form.get('s3_bucket', ''),
-                's3_region': request.form.get('s3_region', ''),
-                'retention_days': int(request.form.get('retention_days', 7)),
+                's3_bucket': request.form.get('s3_bucket', '').strip(),
+                's3_region': request.form.get('s3_region', '').strip(),
+                's3_path': request.form.get('s3_path', '').strip().strip('/'),
+                's3_retention_days': s3_retention_days,
+                'retention_days': max(1, int(request.form.get('retention_days') or 7)),
                 'schedule': request.form.get('schedule', '').strip()
             }
             success, msg = save_backup_settings(settings)
@@ -1025,7 +1035,15 @@ def backups():
 
     settings = get_backup_settings()
     local_backups = get_local_backups()
-    return render_template('backups.html', settings=settings, local_backups=local_backups)
+    schedule_presets = get_backup_schedule_presets()
+    is_legacy_schedule = bool(settings.get('schedule')) and settings.get('schedule') not in ALLOWED_BACKUP_CRONS
+    return render_template(
+        'backups.html',
+        settings=settings,
+        local_backups=local_backups,
+        schedule_presets=schedule_presets,
+        is_legacy_schedule=is_legacy_schedule
+    )
 
 @app.route('/domains/logs/<domain>')
 @login_required

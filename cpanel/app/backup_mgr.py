@@ -8,6 +8,25 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 CONFIG_FILE = os.path.join(BASE_DIR, 'backup_config.json')
 BACKUP_DIR = '/backup'
 
+BACKUP_SCHEDULE_PRESETS = [
+    ("disabled", "Disabled (Manual Backups Only)"),
+    ("0 * * * *", "Every 1 Hour (at :00)"),
+    ("0 */2 * * *", "Every 2 Hours"),
+    ("0 */3 * * *", "Every 3 Hours"),
+    ("0 */6 * * *", "Every 6 Hours"),
+    ("0 */12 * * *", "Every 12 Hours"),
+    ("0 0 * * *", "Daily at 12:00 AM (Midnight)"),
+    ("0 2 * * *", "Daily at 2:00 AM (Recommended)"),
+    ("0 4 * * *", "Daily at 4:00 AM"),
+    ("0 2 * * 0", "Weekly (Every Sunday at 2:00 AM)"),
+    ("0 2 1 * *", "Monthly (1st of Month at 2:00 AM)"),
+]
+ALLOWED_BACKUP_CRONS = {val for val, _ in BACKUP_SCHEDULE_PRESETS if val != "disabled"} | {""}
+
+def get_backup_schedule_presets():
+    """Returns predefined safe backup schedule options."""
+    return BACKUP_SCHEDULE_PRESETS
+
 def get_backup_settings():
     default_settings = {
         "local_enabled": True,
@@ -23,6 +42,8 @@ def get_backup_settings():
         "s3_secret_key": "",
         "s3_bucket": "",
         "s3_region": "sfo3",
+        "s3_path": "",
+        "s3_retention_days": "",
         "retention_days": 7,
         "schedule": "0 2 * * *"
     }
@@ -40,6 +61,12 @@ def get_backup_settings():
 
 def save_backup_settings(settings):
     try:
+        raw_schedule = (settings.get('schedule') or '').strip()
+        schedule = '' if raw_schedule == 'disabled' else raw_schedule
+        if schedule not in ALLOWED_BACKUP_CRONS:
+            return False, "Invalid backup schedule selected. Please choose one of the predefined intervals."
+        settings['schedule'] = schedule
+
         with open(CONFIG_FILE, 'w') as f:
             json.dump(settings, f, indent=4)
             
