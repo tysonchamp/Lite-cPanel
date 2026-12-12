@@ -15,7 +15,10 @@ except ImportError:
     boto3 = None
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-CONFIG_FILE = os.path.join(BASE_DIR, 'backup_config.json')
+if BASE_DIR not in sys.path:
+    sys.path.insert(0, BASE_DIR)
+import backup_mgr
+
 PASSWORDS_FILE = '/var/lib/lite-cpanel/.passwords'
 BACKUP_DIR = '/backup'
 TEMP_DIR = '/tmp/lite_cpanel_backups'
@@ -25,9 +28,10 @@ def log(msg):
     sys.stdout.flush()
 
 def get_settings():
-    if os.path.exists(CONFIG_FILE):
+    cfg_file = backup_mgr.ensure_backup_config_migrated()
+    if os.path.exists(cfg_file):
         try:
-            with open(CONFIG_FILE, 'r') as f:
+            with open(cfg_file, 'r') as f:
                 return json.load(f)
         except Exception as e:
             log(f"Error reading config: {e}")

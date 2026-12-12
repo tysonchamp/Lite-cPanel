@@ -1,4 +1,5 @@
 import os
+import shutil
 import subprocess
 import json
 import logging
@@ -6,12 +7,29 @@ import logging
 # Define paths relative to this file
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PROJECT_ROOT = os.path.dirname(BASE_DIR)
-CONFIG_FILE = os.path.join(BASE_DIR, 'app', 'config.json')
+LEGACY_CONFIG_FILE = os.path.join(BASE_DIR, 'app', 'config.json')
+if os.geteuid() == 0:
+    DATA_DIR = '/var/lib/lite-cpanel'
+else:
+    DATA_DIR = os.path.join(BASE_DIR, 'app', 'data')
+CONFIG_FILE = os.path.join(DATA_DIR, 'updater_config.json')
+
+def _ensure_updater_config_migrated():
+    os.makedirs(os.path.dirname(CONFIG_FILE), mode=0o700, exist_ok=True)
+    if not os.path.exists(CONFIG_FILE) and os.path.exists(LEGACY_CONFIG_FILE):
+        try:
+            shutil.copy2(LEGACY_CONFIG_FILE, CONFIG_FILE)
+            if os.geteuid() == 0:
+                os.chmod(CONFIG_FILE, 0o600)
+        except Exception:
+            pass
+    return CONFIG_FILE
 
 def get_settings():
-    if os.path.exists(CONFIG_FILE):
+    cfg_file = _ensure_updater_config_migrated()
+    if os.path.exists(cfg_file):
         try:
-            with open(CONFIG_FILE, 'r') as f:
+            with open(cfg_file, 'r') as f:
                 return json.load(f)
         except Exception:
             pass
@@ -19,8 +37,11 @@ def get_settings():
 
 def save_settings(settings):
     try:
-        with open(CONFIG_FILE, 'w') as f:
+        cfg_file = _ensure_updater_config_migrated()
+        with open(cfg_file, 'w') as f:
             json.dump(settings, f, indent=4)
+        if os.geteuid() == 0:
+            os.chmod(cfg_file, 0o600)
         return True
     except Exception:
         return False
@@ -103,6 +124,14 @@ def perform_update():
         else:
             return False, "Could not determine remote default branch."
     
+    # Migrate persistent runtime configs out of the git working tree before git stash/clean
+    _ensure_updater_config_migrated()
+    try:
+        from backup_mgr import ensure_backup_config_migrated
+        ensure_backup_config_migrated()
+    except Exception:
+        pass
+
     # Stash tracked changes and remove untracked files that would block merge
     run_git(['stash', '--include-untracked'])
     run_git(['clean', '-fd'])

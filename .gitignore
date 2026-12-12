@@ -4,3 +4,4 @@ __pycache__/
 .env
 cookies.txt
 token.txt
+cpanel/app/data/

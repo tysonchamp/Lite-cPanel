@@ -1,12 +1,34 @@
 import os
 import json
+import shutil
 import subprocess
 from datetime import datetime
 from cron_mgr import get_raw_crontab, write_raw_crontab
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-CONFIG_FILE = os.path.join(BASE_DIR, 'backup_config.json')
+LEGACY_CONFIG_FILE = os.path.join(BASE_DIR, 'backup_config.json')
+if os.geteuid() == 0:
+    DATA_DIR = '/var/lib/lite-cpanel'
+else:
+    DATA_DIR = os.path.join(BASE_DIR, 'data')
+CONFIG_FILE = os.path.join(DATA_DIR, 'backup_config.json')
 BACKUP_DIR = '/backup'
+
+def ensure_backup_config_migrated():
+    """
+    Stores backup configuration outside the Git repository so panel updates
+    (git stash / git clean / git pull) never overwrite or reset user settings.
+    Migrates any legacy config from cpanel/app/backup_config.json on first access.
+    """
+    os.makedirs(os.path.dirname(CONFIG_FILE), mode=0o700, exist_ok=True)
+    if not os.path.exists(CONFIG_FILE) and os.path.exists(LEGACY_CONFIG_FILE):
+        try:
+            shutil.copy2(LEGACY_CONFIG_FILE, CONFIG_FILE)
+            if os.geteuid() == 0:
+                os.chmod(CONFIG_FILE, 0o600)
+        except Exception:
+            pass
+    return CONFIG_FILE
 
 BACKUP_SCHEDULE_PRESETS = [
     ("disabled", "Disabled (Manual Backups Only)"),
@@ -48,9 +70,10 @@ def get_backup_settings():
         "schedule": "0 2 * * *"
     }
     
-    if os.path.exists(CONFIG_FILE):
+    cfg_file = ensure_backup_config_migrated()
+    if os.path.exists(cfg_file):
         try:
-            with open(CONFIG_FILE, 'r') as f:
+            with open(cfg_file, 'r') as f:
                 settings = json.load(f)
                 # Merge defaults to handle missing keys
                 default_settings.update(settings)
@@ -67,8 +90,11 @@ def save_backup_settings(settings):
             return False, "Invalid backup schedule selected. Please choose one of the predefined intervals."
         settings['schedule'] = schedule
 
-        with open(CONFIG_FILE, 'w') as f:
+        cfg_file = ensure_backup_config_migrated()
+        with open(cfg_file, 'w') as f:
             json.dump(settings, f, indent=4)
+        if os.geteuid() == 0:
+            os.chmod(cfg_file, 0o600)
             
         _update_backup_cron(settings['schedule'])
         return True, "Backup settings saved successfully."
