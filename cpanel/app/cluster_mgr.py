@@ -1,3 +1,4 @@
+import ipaddress
 import json
 import os
 import re
@@ -130,6 +131,35 @@ def get_migration_pubkey_info():
         return os.path.join(base, "id_ed25519"), os.path.join(base, "id_ed25519.pub")
 
 
+def build_node_panel_url(host, panel_port=2083):
+    """Use HTTPS when the node host is a hostname, and HTTP when it is an IP address."""
+    clean_host = str(host or "").strip()
+    bare = clean_host.strip("[]")
+    try:
+        port = int(panel_port or 2083)
+    except (TypeError, ValueError):
+        port = 2083
+
+    is_ip = False
+    if bare:
+        try:
+            ipaddress.ip_address(bare)
+            is_ip = True
+        except ValueError:
+            is_ip = False
+
+    if is_ip:
+        scheme = "http"
+        fmt_host = f"[{bare}]" if ":" in bare else bare
+    else:
+        scheme = "https"
+        fmt_host = clean_host
+
+    default_port = 443 if scheme == "https" else 80
+    port_suffix = "" if port == default_port else f":{port}"
+    return f"{scheme}://{fmt_host}{port_suffix}"
+
+
 def list_nodes():
     with _LOCK:
         conn = _db_conn()
@@ -141,6 +171,7 @@ def list_nodes():
     for r in rows:
         d = dict(r)
         d.pop("encrypted_secret", None)
+        d["panel_url"] = build_node_panel_url(d.get("host"), d.get("panel_port", 2083))
         try:
             d["metrics"] = json.loads(d.get("last_metrics_json") or "{}")
         except (ValueError, TypeError):
