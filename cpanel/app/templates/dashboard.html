@@ -160,6 +160,9 @@
                                 </td>
                                 <td class="text-end pe-3 text-nowrap">
                                     <small class="text-muted me-2">{{ n.last_checked_str or 'Never' }}</small>
+                                    <a href="{{ url_for('cluster_node_terminal', node_id=n.id) }}" class="btn btn-sm btn-outline-secondary py-0 px-1 me-1" title="Open Remote SSH Terminal">
+                                        <i class="fas fa-terminal fa-xs"></i>
+                                    </a>
                                     <button type="button" class="btn btn-sm btn-outline-primary py-0 px-1 me-1" onclick="checkSingleDashNode('{{ n.id }}', this)" title="Refresh Node Health">
                                         <i class="fas fa-sync-alt fa-xs"></i>
                                     </button>

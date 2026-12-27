@@ -114,6 +114,9 @@
               {% endfor %}
             </td>
             <td class="text-end pe-3 text-nowrap">
+              <a href="{{ url_for('terminal') }}" class="btn btn-sm btn-outline-secondary py-0 px-2" title="Open Local Terminal">
+                <i class="fas fa-terminal fa-xs"></i>
+              </a>
               <a href="{{ url_for('server_updates') }}" class="btn btn-sm btn-outline-warning py-0 px-2" title="OS Updates">
                 <i class="fas fa-box-open fa-xs"></i>
               </a>
@@ -174,6 +177,9 @@
               {% endfor %}
             </td>
             <td class="text-end pe-3 text-nowrap">
+              <a href="{{ url_for('cluster_node_terminal', node_id=n.id) }}" class="btn btn-sm btn-outline-secondary py-0 px-2" title="Open Remote SSH Terminal">
+                <i class="fas fa-terminal fa-xs"></i>
+              </a>
               <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2" onclick="checkSingleNode('{{ n.id }}', this)" title="Check Health &amp; APT Status">
                 <i class="fas fa-sync-alt fa-xs"></i>
               </button>
@@ -206,6 +212,7 @@
                   <li><button class="dropdown-item" onclick="runNodeAction('{{ n.id }}','apt_upgrade')"><i class="fas fa-box-open me-2 text-warning"></i>Install All APT Updates</button></li>
                   <li><button class="dropdown-item text-danger" onclick="runNodeAction('{{ n.id }}','reboot_server')"><i class="fas fa-power-off me-2"></i>Reboot Server</button></li>
                   <li><hr class="dropdown-divider"></li>
+                  <li><a class="dropdown-item" href="{{ url_for('cluster_node_terminal', node_id=n.id) }}"><i class="fas fa-terminal me-2 text-secondary"></i>Open SSH Terminal</a></li>
                   <li><a class="dropdown-item" href="{{ n.panel_url }}" target="_blank" rel="noopener"><i class="fas fa-external-link-alt me-2"></i>Open Remote Panel &nearr;</a></li>
                 </ul>
               </div>

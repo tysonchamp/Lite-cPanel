@@ -2777,6 +2777,23 @@ def cluster_s3_browser(storage_id):
     )
 
 
+@app.route('/cluster/terminal/<node_id>')
+@login_required
+def cluster_node_terminal(node_id):
+    import cluster_mgr
+    node = next((n for n in cluster_mgr.list_nodes() if n['id'] == str(node_id).strip()), None)
+    if not node:
+        flash('Cluster node not found.', 'danger')
+        return redirect(url_for('cluster'))
+    return render_template(
+        'terminal.html',
+        ws_path=f"/cluster/terminal/ws/{node['id']}",
+        terminal_title=f"{node['name']} ({node['ssh_user']}@{node['host']}:{node['ssh_port']})",
+        terminal_note=f"Connected over SSH to remote node '{node['name']}'. Commands run directly on the remote host.",
+        back_url=url_for('cluster'),
+    )
+
+
 @app.route('/api/cluster/s3/<storage_id>/list')
 @login_required
 def api_cluster_s3_list(storage_id):

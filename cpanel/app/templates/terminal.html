@@ -1,6 +1,6 @@
 {% extends 'base.html' %}
 
-{% block header_title %}System Terminal{% endblock %}
+{% block header_title %}{{ 'Remote SSH Terminal' if back_url else 'System Terminal' }}{% endblock %}
 
 {% block content %}
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/xterm@5.3.0/css/xterm.css" />
@@ -19,7 +19,6 @@
         height: 100%;
         width: 100%;
     }
-    /* Slick Scrollbar for Xterm */
     .xterm-viewport::-webkit-scrollbar {
         width: 10px;
     }
@@ -39,17 +38,27 @@
 <div class="row">
     <div class="col-12">
         <div class="card shadow-sm border-0">
-            <div class="card-header bg-white border-bottom d-flex justify-content-between align-items-center">
-                <h5 class="mb-0"><i class="fas fa-terminal me-2 text-primary"></i> root@localhost</h5>
-                <span class="badge bg-success" id="connection-status">Connecting...</span>
+            <div class="card-header border-bottom d-flex flex-wrap justify-content-between align-items-center gap-2">
+                <h5 class="mb-0 font-monospace small fw-bold"><i class="fas fa-terminal me-2 text-primary"></i>{{ terminal_title or 'root@localhost' }}</h5>
+                <div class="d-flex align-items-center gap-2">
+                    <span class="badge bg-warning text-dark" id="connection-status">Connecting...</span>
+                    <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2" id="reconnect-btn" onclick="connectTerminal()">
+                        <i class="fas fa-sync-alt me-1"></i>Reconnect
+                    </button>
+                    {% if back_url %}
+                    <a href="{{ back_url }}" class="btn btn-sm btn-outline-secondary py-0 px-2">
+                        <i class="fas fa-arrow-left me-1"></i>Back to Cluster
+                    </a>
+                    {% endif %}
+                </div>
             </div>
             <div class="card-body bg-dark">
                 <div class="terminal-container">
                     <div id="terminal"></div>
                 </div>
             </div>
-            <div class="card-footer bg-light">
-                <small class="text-muted"><i class="fas fa-exclamation-triangle text-warning me-1"></i> You have root access. Be careful with the commands you execute.</small>
+            <div class="card-footer">
+                <small class="text-muted"><i class="fas fa-exclamation-triangle text-warning me-1"></i>{{ terminal_note or 'You have root access. Be careful with the commands you execute.' }}</small>
             </div>
         </div>
     </div>
@@ -59,37 +68,31 @@
 <script src="https://cdn.jsdelivr.net/npm/xterm-addon-fit@0.8.0/lib/xterm-addon-fit.min.js"></script>
 
 <script>
-    document.addEventListener('DOMContentLoaded', function() {
-        var term = new Terminal({
-            cursorBlink: true,
-            theme: {
-                background: '#000000',
-                foreground: '#f0f0f0'
-            },
-            fontFamily: 'Menlo, Monaco, "Courier New", monospace'
-        });
-        
-        var fitAddon = new FitAddon.FitAddon();
-        term.loadAddon(fitAddon);
-        term.open(document.getElementById('terminal'));
-        fitAddon.fit();
+    const WS_PATH = {{ (ws_path or '/terminal/ws') | tojson }};
+    let term = null;
+    let fitAddon = null;
+    let socket = null;
 
-        var wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-        var wsUrl = wsProtocol + '//' + window.location.host + '/terminal/ws';
-        var socket = new WebSocket(wsUrl);
-        var statusBadge = document.getElementById('connection-status');
+    function connectTerminal() {
+        const statusBadge = document.getElementById('connection-status');
+        if (socket) {
+            try { socket.close(); } catch (e) {}
+            socket = null;
+        }
+        statusBadge.textContent = 'Connecting...';
+        statusBadge.className = 'badge bg-warning text-dark';
+
+        const wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+        socket = new WebSocket(wsProtocol + '//' + window.location.host + WS_PATH);
 
         socket.onopen = function() {
             statusBadge.textContent = 'Connected';
             statusBadge.className = 'badge bg-success';
-            
-            // Send initial resize
             socket.send(JSON.stringify({
                 type: 'resize',
                 cols: term.cols,
                 rows: term.rows
             }));
-            
             term.focus();
         };
 
@@ -107,9 +110,25 @@
             statusBadge.textContent = 'Error';
             statusBadge.className = 'badge bg-warning text-dark';
         };
+    }
+
+    document.addEventListener('DOMContentLoaded', function() {
+        term = new Terminal({
+            cursorBlink: true,
+            theme: {
+                background: '#000000',
+                foreground: '#f0f0f0'
+            },
+            fontFamily: 'Menlo, Monaco, "Courier New", monospace'
+        });
+
+        fitAddon = new FitAddon.FitAddon();
+        term.loadAddon(fitAddon);
+        term.open(document.getElementById('terminal'));
+        fitAddon.fit();
 
         term.onData(function(data) {
-            if (socket.readyState === WebSocket.OPEN) {
+            if (socket && socket.readyState === WebSocket.OPEN) {
                 socket.send(JSON.stringify({
                     type: 'input',
                     data: data
@@ -119,7 +138,7 @@
 
         window.addEventListener('resize', function() {
             fitAddon.fit();
-            if (socket.readyState === WebSocket.OPEN) {
+            if (socket && socket.readyState === WebSocket.OPEN) {
                 socket.send(JSON.stringify({
                     type: 'resize',
                     cols: term.cols,
@@ -127,6 +146,8 @@
                 }));
             }
         });
+
+        connectTerminal();
     });
 </script>
 {% endblock %}

@@ -305,9 +305,10 @@ def _get_node_raw(node_id):
             conn.close()
 
 
-def _run_ssh_command(node, remote_cmd, timeout=20):
+def build_ssh_connection_args(node, allocate_pty=False, remote_cmd=None):
+    """Build `(cmd, env, tmp_files, err)` for running or streaming SSH to a cluster node."""
     if not shutil.which("ssh"):
-        return False, "", "OpenSSH client (`ssh`) is not installed."
+        return None, None, [], "OpenSSH client (`ssh`) is not installed."
     host = node["host"]
     user = node["ssh_user"]
     port = int(node["ssh_port"])
@@ -315,49 +316,66 @@ def _run_ssh_command(node, remote_cmd, timeout=20):
     secret = _decrypt_secret(node.get("encrypted_secret") or "")
 
     if not _SAFE_HOST_RE.match(host) or host.startswith("-") or not _SAFE_USER_RE.match(user):
-        return False, "", "Node host or user failed validation."
+        return None, None, [], "Node host or user failed validation."
 
     known_hosts = os.path.join(_get_data_dir(), "cluster_known_hosts")
     ssh_opts = [
         "-p", str(port),
         "-o", "StrictHostKeyChecking=accept-new",
         "-o", f"UserKnownHostsFile={known_hosts}",
-        "-o", "ConnectTimeout=8",
-        "-o", "LogLevel=ERROR",
+        "-o", "ConnectTimeout=10",
+        "-o", "ServerAliveInterval=30",
+        "-o", "ServerAliveCountMax=6",
     ]
+    if allocate_pty:
+        ssh_opts.append("-tt")
+    else:
+        ssh_opts.extend(["-o", "LogLevel=ERROR"])
 
     tmp_files = []
     env = os.environ.copy()
-    try:
-        if auth == "migration_key":
-            key_path, _ = get_migration_pubkey_info()
-            if not os.path.isfile(key_path):
-                return False, "", "Server Ed25519 migration key has not been generated yet (open Server Migration first)."
-            ssh_opts.extend(["-i", key_path, "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes"])
-        elif auth == "custom_key":
-            if not secret:
-                return False, "", "Stored custom SSH private key is missing."
-            kf = tempfile.NamedTemporaryFile(mode="w", prefix="lite_cls_key_", delete=False)
-            kf.write(secret.strip() + "\n")
-            kf.close()
-            os.chmod(kf.name, 0o600)
-            tmp_files.append(kf.name)
-            ssh_opts.extend(["-i", kf.name, "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes"])
-        elif auth == "password":
-            if not secret:
-                return False, "", "Stored SSH password is missing."
-            askpass = tempfile.NamedTemporaryFile(mode="w", prefix="lite_cls_ask_", delete=False)
-            askpass.write("#!/bin/sh\nprintf '%s\\n' \"$LITE_CLS_PW\"\n")
-            askpass.close()
-            os.chmod(askpass.name, stat.S_IRUSR | stat.S_IXUSR)
-            tmp_files.append(askpass.name)
-            env["SSH_ASKPASS"] = askpass.name
-            env["SSH_ASKPASS_REQUIRE"] = "force"
-            env["DISPLAY"] = ":0"
-            env["LITE_CLS_PW"] = secret
-            ssh_opts.extend(["-o", "PubkeyAuthentication=no", "-o", "PreferredAuthentications=password,keyboard-interactive"])
+    if allocate_pty:
+        env["TERM"] = "xterm-256color"
 
-        cmd = ["ssh"] + ssh_opts + [f"{user}@{host}", remote_cmd]
+    if auth == "migration_key":
+        key_path, _ = get_migration_pubkey_info()
+        if not os.path.isfile(key_path):
+            return None, None, tmp_files, "Server Ed25519 migration key has not been generated yet (open Server Migration first)."
+        ssh_opts.extend(["-i", key_path, "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes"])
+    elif auth == "custom_key":
+        if not secret:
+            return None, None, tmp_files, "Stored custom SSH private key is missing."
+        kf = tempfile.NamedTemporaryFile(mode="w", prefix="lite_cls_key_", delete=False)
+        kf.write(secret.strip() + "\n")
+        kf.close()
+        os.chmod(kf.name, 0o600)
+        tmp_files.append(kf.name)
+        ssh_opts.extend(["-i", kf.name, "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes"])
+    elif auth == "password":
+        if not secret:
+            return None, None, tmp_files, "Stored SSH password is missing."
+        askpass = tempfile.NamedTemporaryFile(mode="w", prefix="lite_cls_ask_", delete=False)
+        askpass.write("#!/bin/sh\nprintf '%s\\n' \"$LITE_CLS_PW\"\n")
+        askpass.close()
+        os.chmod(askpass.name, stat.S_IRUSR | stat.S_IXUSR)
+        tmp_files.append(askpass.name)
+        env["SSH_ASKPASS"] = askpass.name
+        env["SSH_ASKPASS_REQUIRE"] = "force"
+        env["DISPLAY"] = ":0"
+        env["LITE_CLS_PW"] = secret
+        ssh_opts.extend(["-o", "PubkeyAuthentication=no", "-o", "PreferredAuthentications=password,keyboard-interactive"])
+
+    cmd = ["ssh"] + ssh_opts + [f"{user}@{host}"]
+    if remote_cmd is not None:
+        cmd.append(remote_cmd)
+    return cmd, env, tmp_files, ""
+
+
+def _run_ssh_command(node, remote_cmd, timeout=20):
+    cmd, env, tmp_files, err = build_ssh_connection_args(node, allocate_pty=False, remote_cmd=remote_cmd)
+    if err:
+        return False, "", err
+    try:
         res = subprocess.run(cmd, capture_output=True, text=True, stdin=subprocess.DEVNULL, env=env, timeout=timeout)
         return (res.returncode == 0), (res.stdout or ""), (res.stderr or "").strip()
     except subprocess.TimeoutExpired:

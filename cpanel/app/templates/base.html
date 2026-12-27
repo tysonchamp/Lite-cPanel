@@ -757,7 +757,7 @@
             </div>
         </div>
 
-        {% set grp_sys_active = ep in ('firewall', 'modsecurity', 'server_updates', 'cluster', 'cluster_s3_browser', 'migration', 'terminal', 'settings', 'edit_config') %}
+        {% set grp_sys_active = ep in ('firewall', 'modsecurity', 'server_updates', 'cluster', 'cluster_s3_browser', 'cluster_node_terminal', 'migration', 'terminal', 'settings', 'edit_config') %}
         <div class="nav-group {% if grp_sys_active %}open has-active{% endif %}" data-group="system">
             <button type="button" class="nav-group-toggle" onclick="toggleNavGroup(this)">
                 <span class="nav-group-label"><span class="nav-group-active-dot"></span>System &amp; Security</span>
@@ -773,7 +773,7 @@
                 <a href="{{ url_for('server_updates') }}" class="nav-link-item {{ 'active' if ep == 'server_updates' else '' }}" title="OS Updates" data-label="os updates apt upgrade reboot">
                     <i class="fas fa-box-open text-warning"></i> <span class="nav-text">OS Updates</span>
                 </a>
-                <a href="{{ url_for('cluster') }}" class="nav-link-item {{ 'active' if ep in ('cluster', 'cluster_s3_browser') else '' }}" title="Cluster Nodes" data-label="multi server cluster fleet nodes ssh s3 buckets">
+                <a href="{{ url_for('cluster') }}" class="nav-link-item {{ 'active' if ep in ('cluster', 'cluster_s3_browser', 'cluster_node_terminal') else '' }}" title="Cluster Nodes" data-label="multi server cluster fleet nodes ssh s3 buckets">
                     <i class="fas fa-network-wired text-primary"></i> <span class="nav-text">Cluster Nodes</span>
                 </a>
                 <a href="{{ url_for('migration') }}" class="nav-link-item {{ 'active' if ep == 'migration' else '' }}" title="Server Migration" data-label="server migration transfer ssh bundle">
