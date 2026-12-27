@@ -94,6 +94,10 @@
             border-color: #334155;
             color: #f1f5f9;
         }
+        html[data-theme="dark"] .form-select option {
+            background-color: #0f172a;
+            color: #f1f5f9;
+        }
         html[data-theme="dark"] .nav-tabs {
             border-bottom-color: var(--cp-border);
         }
@@ -523,6 +527,7 @@
             border-radius: 9px;
             border-color: #d7e0ec;
             font-size: 0.9rem;
+            color: var(--cp-text, #0f172a);
         }
         .form-control:focus, .form-select:focus {
             border-color: var(--cp-primary);
@@ -752,11 +757,11 @@
             </div>
         </div>
 
-        {% set grp_sys_active = ep in ('firewall', 'modsecurity', 'server_updates', 'terminal', 'settings', 'edit_config') %}
+        {% set grp_sys_active = ep in ('firewall', 'modsecurity', 'server_updates', 'cluster', 'migration', 'terminal', 'settings', 'edit_config') %}
         <div class="nav-group {% if grp_sys_active %}open has-active{% endif %}" data-group="system">
             <button type="button" class="nav-group-toggle" onclick="toggleNavGroup(this)">
                 <span class="nav-group-label"><span class="nav-group-active-dot"></span>System &amp; Security</span>
-                <span class="nav-group-meta"><span class="nav-group-count">5</span><i class="fas fa-chevron-right nav-group-chevron"></i></span>
+                <span class="nav-group-meta"><span class="nav-group-count">7</span><i class="fas fa-chevron-right nav-group-chevron"></i></span>
             </button>
             <div class="nav-group-items">
                 <a href="{{ url_for('firewall') }}" class="nav-link-item {{ 'active' if ep == 'firewall' else '' }}" title="Firewall" data-label="firewall csf iptables ports">
@@ -767,6 +772,12 @@
                 </a>
                 <a href="{{ url_for('server_updates') }}" class="nav-link-item {{ 'active' if ep == 'server_updates' else '' }}" title="OS Updates" data-label="os updates apt upgrade reboot">
                     <i class="fas fa-box-open text-warning"></i> <span class="nav-text">OS Updates</span>
+                </a>
+                <a href="{{ url_for('cluster') }}" class="nav-link-item {{ 'active' if ep == 'cluster' else '' }}" title="Cluster Nodes" data-label="multi server cluster fleet nodes ssh">
+                    <i class="fas fa-network-wired text-primary"></i> <span class="nav-text">Cluster Nodes</span>
+                </a>
+                <a href="{{ url_for('migration') }}" class="nav-link-item {{ 'active' if ep == 'migration' else '' }}" title="Server Migration" data-label="server migration transfer ssh bundle">
+                    <i class="fas fa-exchange-alt text-info"></i> <span class="nav-text">Server Migration</span>
                 </a>
                 <a href="{{ url_for('terminal') }}" class="nav-link-item {{ 'active' if ep == 'terminal' else '' }}" title="Terminal" data-label="terminal ssh console shell">
                     <i class="fas fa-terminal"></i> <span class="nav-text">Terminal</span>

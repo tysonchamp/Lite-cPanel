@@ -138,10 +138,10 @@
                                         {% if is_legacy_schedule %}
                                         <option value="{{ settings.schedule }}" selected>Custom (existing cron: {{ settings.schedule }})</option>
                                         {% endif %}
-                                        {% for preset in schedule_presets %}
-                                        <option value="{{ preset.value }}"
-                                            {% if (preset.value == 'disabled' and not settings.schedule) or (preset.value == settings.schedule) %}selected{% endif %}>
-                                            {{ preset.label }}
+                                        {% for preset_val, preset_label in schedule_presets %}
+                                        <option value="{{ preset_val }}"
+                                            {% if (preset_val == 'disabled' and not settings.schedule) or (preset_val == settings.schedule) %}selected{% endif %}>
+                                            {{ preset_label }}
                                         </option>
                                         {% endfor %}
                                     </select>

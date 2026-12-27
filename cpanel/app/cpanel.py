@@ -2611,6 +2611,320 @@ def git_webhook_api(token):
         'message': f"Deployment queued for {repo.get('name')}"
     }), 200
 
+
+# ==========================================
+# CLUSTER MANAGEMENT
+# ==========================================
+@app.route('/cluster', methods=['GET', 'POST'])
+@login_required
+def cluster():
+    import cluster_mgr
+
+    if request.method == 'POST':
+        action = (request.form.get('action') or '').strip()
+        if action == 'add_node':
+            auth_type = (request.form.get('auth_type') or 'migration_key').strip()
+            secret = request.form.get('ssh_password', '') if auth_type == 'password' else (
+                request.form.get('custom_key', '') if auth_type == 'custom_key' else ''
+            )
+            ok, msg = cluster_mgr.add_node(
+                name=request.form.get('name'),
+                host=request.form.get('host'),
+                ssh_port=request.form.get('ssh_port', 22),
+                ssh_user=request.form.get('ssh_user', 'root'),
+                panel_port=request.form.get('panel_port', 2083),
+                auth_type=auth_type,
+                secret=secret,
+                tags=request.form.get('tags', ''),
+            )
+            flash(msg, 'success' if ok else 'danger')
+        elif action == 'delete_node':
+            ok, msg = cluster_mgr.delete_node(request.form.get('node_id'))
+            flash(msg, 'success' if ok else 'danger')
+        return redirect(url_for('cluster'))
+
+    nodes = cluster_mgr.list_nodes()
+    local_metrics = cluster_mgr.get_local_node_metrics()
+    _, pubkey_path = cluster_mgr.get_migration_pubkey_info()
+    pubkey_text = ''
+    if os.path.isfile(pubkey_path):
+        try:
+            with open(pubkey_path, 'r', encoding='utf-8') as f:
+                pubkey_text = f.read().strip()
+        except OSError:
+            pass
+
+    online_count = 1 + sum(1 for n in nodes if n.get('last_status') == 'online')
+    offline_count = sum(1 for n in nodes if n.get('last_status') == 'offline')
+    total_domains = local_metrics.get('domains', 0) + sum((n.get('metrics') or {}).get('domains', 0) for n in nodes)
+    total_pending = local_metrics.get('pending_updates', 0) + sum((n.get('metrics') or {}).get('pending_updates', 0) for n in nodes)
+
+    return render_template(
+        'cluster.html',
+        local_metrics=local_metrics,
+        nodes=nodes,
+        pubkey_text=pubkey_text,
+        fleet_summary={
+            'total_nodes': 1 + len(nodes),
+            'online': online_count,
+            'offline': offline_count,
+            'total_domains': total_domains,
+            'pending_updates': total_pending,
+        },
+    )
+
+
+@app.route('/api/cluster/check', methods=['POST'])
+@login_required
+def api_cluster_check():
+    import cluster_mgr
+    node_id = (request.json or {}).get('node_id') if request.is_json else request.form.get('node_id')
+    ok, err, metrics = cluster_mgr.check_node_health(node_id)
+    return jsonify({'success': ok, 'error': err, 'metrics': metrics}), (200 if ok else 502)
+
+
+@app.route('/api/cluster/action', methods=['POST'])
+@login_required
+def api_cluster_action():
+    import cluster_mgr
+    payload = request.get_json(silent=True) if request.is_json else request.form
+    node_id = (payload or {}).get('node_id')
+    action = (payload or {}).get('action')
+    ok, msg = cluster_mgr.run_node_action(node_id, action)
+    return jsonify({'success': ok, 'message': msg}), (200 if ok else 400)
+
+
+# ==========================================
+# SERVER-TO-SERVER MIGRATION
+# ==========================================
+def _mig_parse_bool(val, default=False):
+    if val is None:
+        return default
+    if isinstance(val, bool):
+        return val
+    return str(val).strip().lower() in ('1', 'true', 'yes', 'on')
+
+
+def _mig_extract_options(src):
+    return {
+        'conflict_mode': 'overwrite' if src.get('conflict_mode') == 'overwrite' else 'skip',
+        'rewrite_ip': _mig_parse_bool(src.get('rewrite_ip'), True),
+        'new_ip': (src.get('new_ip') or '').strip(),
+        'transfer_files': _mig_parse_bool(src.get('transfer_files'), True),
+        'exclude_node_modules': _mig_parse_bool(src.get('exclude_node_modules'), False),
+        'transfer_mysql': _mig_parse_bool(src.get('transfer_mysql'), True),
+        'transfer_mongodb': _mig_parse_bool(src.get('transfer_mongodb'), True),
+        'transfer_ssl': _mig_parse_bool(src.get('transfer_ssl'), True),
+        'transfer_ftp': _mig_parse_bool(src.get('transfer_ftp'), True),
+        'transfer_cron': _mig_parse_bool(src.get('transfer_cron'), True),
+        'transfer_cicd': _mig_parse_bool(src.get('transfer_cicd'), True),
+        'include_backup_config': _mig_parse_bool(src.get('include_backup_config'), False),
+        'include_csf': _mig_parse_bool(src.get('include_csf'), False),
+    }
+
+
+@app.route('/migration', methods=['GET'])
+@login_required
+def migration():
+    import migration_mgr
+    ok, pub_key, _ = migration_mgr.get_or_create_migration_ssh_key()
+    local_inv = migration_mgr.get_local_inventory()
+    bundles = migration_mgr.list_migration_bundles()
+    return render_template(
+        'migration.html',
+        migration_pubkey=pub_key if ok else '',
+        local_inv=local_inv,
+        bundles=bundles,
+    )
+
+
+@app.route('/migration/ssh-key', methods=['POST'])
+@login_required
+def migration_ssh_key():
+    import migration_mgr
+    data = request.get_json(silent=True) or request.form
+    regen = _mig_parse_bool(data.get('regenerate'), False)
+    ok, pub_key, msg = migration_mgr.get_or_create_migration_ssh_key(regenerate=regen)
+    return jsonify({'success': ok, 'public_key': pub_key, 'message': msg}), (200 if ok else 500)
+
+
+@app.route('/migration/scan', methods=['POST'])
+@login_required
+def migration_scan():
+    import migration_mgr
+    data = request.get_json(silent=True) or request.form
+    ok, scan_data, msg = migration_mgr.scan_remote_server(
+        host=data.get('host', ''),
+        port=data.get('port', 22),
+        ssh_user=data.get('ssh_user', 'root'),
+        auth_mode=data.get('auth_mode', 'password'),
+        password=data.get('password', ''),
+        private_key=data.get('private_key', ''),
+        reset_host_key=_mig_parse_bool(data.get('reset_host_key'), False),
+    )
+    if not ok:
+        return jsonify({'success': False, 'message': msg}), 400
+    return jsonify({'success': True, 'message': msg, 'data': scan_data})
+
+
+@app.route('/migration/start', methods=['POST'])
+@login_required
+def migration_start():
+    import migration_mgr
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'success': False, 'message': 'Invalid JSON payload.'}), 400
+
+    ssh_params = {
+        'host': data.get('host', ''),
+        'port': data.get('port', 22),
+        'ssh_user': data.get('ssh_user', 'root'),
+        'auth_mode': data.get('auth_mode', 'password'),
+        'password': data.get('password', ''),
+        'private_key': data.get('private_key', ''),
+    }
+    selection = {
+        'domains': data.get('domains') or [],
+        'databases': data.get('databases') or [],
+        'mongodb': data.get('mongodb') or [],
+    }
+    options = _mig_extract_options(data.get('options') or {})
+    reset_host_key = _mig_parse_bool(data.get('reset_host_key'), False)
+
+    ok, job_id, msg = migration_mgr.start_ssh_migration_job(
+        ssh_params, selection, options, reset_host_key=reset_host_key
+    )
+    if not ok:
+        return jsonify({'success': False, 'message': msg}), 400
+    return jsonify({'success': True, 'job_id': job_id, 'message': msg})
+
+
+@app.route('/migration/export-bundle', methods=['POST'])
+@login_required
+def migration_export_bundle():
+    import migration_mgr
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'success': False, 'message': 'Invalid JSON payload.'}), 400
+    selection = {
+        'domains': data.get('domains') or [],
+        'databases': data.get('databases') or [],
+        'mongodb': data.get('mongodb') or [],
+    }
+    options = _mig_extract_options(data.get('options') or {})
+    ok, job_id, msg = migration_mgr.start_bundle_export_job(selection, options)
+    if not ok:
+        return jsonify({'success': False, 'message': msg}), 400
+    return jsonify({'success': True, 'job_id': job_id, 'message': msg})
+
+
+@app.route('/migration/inspect-bundle', methods=['POST'])
+@login_required
+def migration_inspect_bundle():
+    import migration_mgr
+    from werkzeug.utils import secure_filename
+
+    filename = (request.form.get('filename') or '').strip()
+    if filename:
+        bundle_path = migration_mgr.resolve_bundle_path(filename)
+        if not bundle_path or not os.path.isfile(bundle_path):
+            return jsonify({'success': False, 'message': 'Selected migration bundle not found.'}), 404
+        ok, info, msg = migration_mgr.inspect_bundle_manifest(bundle_path)
+        return jsonify({'success': ok, 'data': info, 'message': msg}), (200 if ok else 400)
+
+    upload = request.files.get('bundle_file')
+    if not upload or not upload.filename:
+        return jsonify({'success': False, 'message': 'Please select a bundle or upload a .tar.gz file.'}), 400
+    safe_name = secure_filename(upload.filename)
+    if not (safe_name.endswith('.tar.gz') or safe_name.endswith('.tgz')):
+        return jsonify({'success': False, 'message': 'Only .tar.gz or .tgz migration archives are supported.'}), 400
+
+    staging_dir = os.path.join(migration_mgr.MIGRATION_DATA_DIR, 'tmp_uploads')
+    os.makedirs(staging_dir, mode=0o700, exist_ok=True)
+    tmp_path = os.path.join(staging_dir, f"inspect_{_uuid_mod.uuid4().hex[:8]}_{safe_name}")
+    try:
+        upload.save(tmp_path)
+        ok, info, msg = migration_mgr.inspect_bundle_manifest(tmp_path)
+        return jsonify({'success': ok, 'data': info, 'message': msg}), (200 if ok else 400)
+    finally:
+        if os.path.exists(tmp_path):
+            os.remove(tmp_path)
+
+
+@app.route('/migration/import-bundle', methods=['POST'])
+@login_required
+def migration_import_bundle():
+    import migration_mgr
+    from werkzeug.utils import secure_filename
+
+    source_type = (request.form.get('source_type') or 'local').strip()
+    options = _mig_extract_options(request.form)
+
+    if source_type == 'upload':
+        upload = request.files.get('bundle_file')
+        if not upload or not upload.filename:
+            return jsonify({'success': False, 'message': 'Please select a .tar.gz migration bundle to upload.'}), 400
+        safe_name = secure_filename(upload.filename)
+        if not (safe_name.endswith('.tar.gz') or safe_name.endswith('.tgz')):
+            return jsonify({'success': False, 'message': 'Only .tar.gz or .tgz migration archives are supported.'}), 400
+        staging_dir = os.path.join(migration_mgr.MIGRATION_DATA_DIR, 'tmp_uploads')
+        os.makedirs(staging_dir, mode=0o700, exist_ok=True)
+        bundle_path = os.path.join(staging_dir, f"import_{_uuid_mod.uuid4().hex[:8]}_{safe_name}")
+        upload.save(bundle_path)
+        cleanup_source = True
+    else:
+        filename = (request.form.get('filename') or '').strip()
+        bundle_path = migration_mgr.resolve_bundle_path(filename)
+        if not bundle_path or not os.path.isfile(bundle_path):
+            return jsonify({'success': False, 'message': 'Selected migration bundle not found.'}), 404
+        cleanup_source = False
+
+    ok, job_id, msg = migration_mgr.start_bundle_import_job(bundle_path, options, cleanup_source=cleanup_source)
+    if not ok:
+        if cleanup_source and os.path.exists(bundle_path):
+            os.remove(bundle_path)
+        return jsonify({'success': False, 'message': msg}), 400
+    return jsonify({'success': True, 'job_id': job_id, 'message': msg})
+
+
+@app.route('/migration/download/<filename>', methods=['GET'])
+@login_required
+def migration_download_bundle(filename):
+    import migration_mgr
+    path = migration_mgr.resolve_bundle_path(filename)
+    if not path or not os.path.isfile(path):
+        flash('Migration bundle not found.', 'danger')
+        return redirect(url_for('migration'))
+    return _flask_send_file(path, as_attachment=True, download_name=os.path.basename(path))
+
+
+@app.route('/migration/delete-bundle', methods=['POST'])
+@login_required
+def migration_delete_bundle():
+    import migration_mgr
+    filename = (request.form.get('filename') or '').strip()
+    ok, msg = migration_mgr.delete_migration_bundle(filename)
+    flash(msg, 'success' if ok else 'danger')
+    return redirect(url_for('migration'))
+
+
+@app.route('/migration/job-status/<job_id>', methods=['GET'])
+@login_required
+def migration_job_status(job_id):
+    import migration_mgr
+    job = migration_mgr.get_job_status(job_id)
+    if not job:
+        return jsonify({'success': False, 'message': 'Migration job not found.'}), 404
+    return jsonify({'success': True, 'job': job})
+
+
+@app.route('/migration/log', methods=['GET'])
+@login_required
+def migration_log():
+    import migration_mgr
+    return jsonify({'success': True, 'log': migration_mgr.get_migration_log_tail()})
+
+
 if __name__ == '__main__':
     # Run on all interfaces, port 2083
     app.run(host='0.0.0.0', port=2083, debug=True)
