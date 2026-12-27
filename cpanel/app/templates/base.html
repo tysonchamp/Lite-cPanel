@@ -829,9 +829,9 @@
                 <button type="button" class="btn btn-sm btn-outline-primary" data-bs-toggle="modal" data-bs-target="#selfChangePasswordModal" title="Change Password">
                     <i class="fas fa-key me-1"></i>Password
                 </button>
-                <button type="button" class="btn btn-sm btn-outline-danger" onclick="openGlobalRebootModal()" title="Reboot Server">
-                    <i class="fas fa-power-off"></i>
-                </button>
+                <a href="{{ url_for('logout') }}" class="btn btn-sm btn-outline-danger" title="Logout">
+                    <i class="fas fa-sign-out-alt me-sm-1"></i><span class="d-none d-sm-inline">Logout</span>
+                </a>
             </div>
         </div>
 
