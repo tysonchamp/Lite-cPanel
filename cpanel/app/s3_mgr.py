@@ -412,7 +412,12 @@ def create_bucket(storage_id, bucket_name):
 
 
 def list_objects(storage_id, bucket=None, prefix="", search="", continuation_token=None, max_keys=200):
-    """Browse S3 folders & objects cleanly with delimiter pagination."""
+    """Browse S3 folders & objects cleanly with delimiter pagination.
+
+    When `search` is non-empty, scans recursively across pages under `prefix`
+    (up to 50 pages / 50,000 objects per request) instead of filtering only
+    the first 200 items.
+    """
     raw = _get_storage_raw(storage_id)
     if not raw:
         return False, "Object storage not found.", {}
@@ -429,48 +434,104 @@ def list_objects(storage_id, bucket=None, prefix="", search="", continuation_tok
 
         clean_prefix = _normalize_prefix(prefix)
         term = (search or "").strip().lower()
-        kw = {
-            "Bucket": clean_bk,
-            "Prefix": clean_prefix,
-            "Delimiter": "/",
-            "MaxKeys": max(1, min(int(max_keys or 200), 1000)),
-        }
-        if continuation_token:
-            kw["ContinuationToken"] = continuation_token
-
-        resp = client.list_objects_v2(**kw)
+        limit = max(1, min(int(max_keys or 200), 1000))
 
         folders = []
-        for cp in resp.get("CommonPrefixes") or []:
-            p = cp.get("Prefix") or ""
-            if not p:
-                continue
-            label = p[len(clean_prefix):].rstrip("/") if p.startswith(clean_prefix) else p.rstrip("/")
-            if term and term not in label.lower():
-                continue
-            folders.append({"name": label, "prefix": p})
-
+        seen_folders = set()
         files = []
-        for obj in resp.get("Contents") or []:
-            key = obj.get("Key") or ""
-            if not key or key == clean_prefix:
-                continue
-            name = key[len(clean_prefix):] if key.startswith(clean_prefix) else key
-            if term and term not in name.lower():
-                continue
-            ext = posixpath.splitext(name.lower())[1]
-            size = int(obj.get("Size") or 0)
-            lm = obj.get("LastModified")
-            files.append({
-                "key": key,
-                "name": name,
-                "size": size,
-                "size_str": _format_size(size),
-                "last_modified": lm.strftime("%Y-%m-%d %H:%M:%S") if lm else "",
-                "etag": (obj.get("ETag") or "").strip('"'),
-                "storage_class": obj.get("StorageClass") or "STANDARD",
-                "is_text": ext in _TEXT_EXTENSIONS,
-            })
+        scanned = 0
+        is_truncated = False
+        next_token = ""
+
+        if term:
+            token = continuation_token or None
+            max_pages = 50
+            for _ in range(max_pages):
+                kw = {
+                    "Bucket": clean_bk,
+                    "Prefix": clean_prefix,
+                    "MaxKeys": 1000,
+                }
+                if token:
+                    kw["ContinuationToken"] = token
+                resp = client.list_objects_v2(**kw)
+                contents = resp.get("Contents") or []
+                scanned += len(contents)
+
+                for obj in contents:
+                    key = obj.get("Key") or ""
+                    if not key or key == clean_prefix:
+                        continue
+                    rel_name = key[len(clean_prefix):] if key.startswith(clean_prefix) else key
+                    if key.endswith("/"):
+                        label = rel_name.rstrip("/")
+                        if term in label.lower() and key not in seen_folders:
+                            seen_folders.add(key)
+                            folders.append({"name": label, "prefix": key})
+                        continue
+                    if term not in rel_name.lower():
+                        continue
+                    ext = posixpath.splitext(rel_name.lower())[1]
+                    size = int(obj.get("Size") or 0)
+                    lm = obj.get("LastModified")
+                    files.append({
+                        "key": key,
+                        "name": rel_name,
+                        "size": size,
+                        "size_str": _format_size(size),
+                        "last_modified": lm.strftime("%Y-%m-%d %H:%M:%S") if lm else "",
+                        "etag": (obj.get("ETag") or "").strip('"'),
+                        "storage_class": obj.get("StorageClass") or "STANDARD",
+                        "is_text": ext in _TEXT_EXTENSIONS,
+                    })
+
+                is_truncated = bool(resp.get("IsTruncated"))
+                next_token = (resp.get("NextContinuationToken") or "") if is_truncated else ""
+                if not is_truncated or (len(files) + len(folders)) >= limit:
+                    break
+                token = next_token
+        else:
+            kw = {
+                "Bucket": clean_bk,
+                "Prefix": clean_prefix,
+                "Delimiter": "/",
+                "MaxKeys": limit,
+            }
+            if continuation_token:
+                kw["ContinuationToken"] = continuation_token
+
+            resp = client.list_objects_v2(**kw)
+
+            for cp in resp.get("CommonPrefixes") or []:
+                p = cp.get("Prefix") or ""
+                if not p:
+                    continue
+                label = p[len(clean_prefix):].rstrip("/") if p.startswith(clean_prefix) else p.rstrip("/")
+                folders.append({"name": label, "prefix": p})
+
+            contents = resp.get("Contents") or []
+            scanned = len(contents)
+            for obj in contents:
+                key = obj.get("Key") or ""
+                if not key or key == clean_prefix:
+                    continue
+                name = key[len(clean_prefix):] if key.startswith(clean_prefix) else key
+                ext = posixpath.splitext(name.lower())[1]
+                size = int(obj.get("Size") or 0)
+                lm = obj.get("LastModified")
+                files.append({
+                    "key": key,
+                    "name": name,
+                    "size": size,
+                    "size_str": _format_size(size),
+                    "last_modified": lm.strftime("%Y-%m-%d %H:%M:%S") if lm else "",
+                    "etag": (obj.get("ETag") or "").strip('"'),
+                    "storage_class": obj.get("StorageClass") or "STANDARD",
+                    "is_text": ext in _TEXT_EXTENSIONS,
+                })
+
+            is_truncated = bool(resp.get("IsTruncated"))
+            next_token = (resp.get("NextContinuationToken") or "") if is_truncated else ""
 
         return True, "OK", {
             "bucket": clean_bk,
@@ -478,8 +539,9 @@ def list_objects(storage_id, bucket=None, prefix="", search="", continuation_tok
             "prefix": clean_prefix,
             "folders": folders,
             "files": files,
-            "is_truncated": bool(resp.get("IsTruncated")),
-            "next_token": resp.get("NextContinuationToken") or "",
+            "scanned_count": scanned,
+            "is_truncated": is_truncated,
+            "next_token": next_token,
         }
     except Exception as exc:
         return False, f"Failed to list S3 objects: {exc}", {}

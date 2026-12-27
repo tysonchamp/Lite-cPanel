@@ -56,7 +56,7 @@
         </nav>
       </div>
       <div class="col-md-4 d-flex gap-2 justify-content-md-end">
-        <input type="text" id="s3SearchInput" class="form-control form-control-sm" placeholder="Filter current folder..." oninput="debouncedLoad()">
+        <input type="text" id="s3SearchInput" class="form-control form-control-sm" placeholder="Search folder &amp; subfolders..." oninput="debouncedLoad()">
         <button type="button" class="btn btn-sm btn-outline-primary" onclick="loadS3Objects()" title="Refresh">
           <i class="fas fa-sync-alt"></i>
         </button>
@@ -265,6 +265,7 @@ let _curPrefix = {{ initial_prefix | tojson }};
 let _nextToken = '';
 let _presignKey = '';
 let _debounceTimer = null;
+let _loadReqSeq = 0;
 
 function escHtml(s) {
   return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -329,18 +330,20 @@ function toggleSelectAll(checked) {
 }
 
 async function loadS3Objects(appendPage) {
+  const reqSeq = ++_loadReqSeq;
   const tbody = document.getElementById('s3ObjectsBody');
   const loadMoreBtn = document.getElementById('s3LoadMoreBtn');
+  const search = document.getElementById('s3SearchInput').value.trim();
   if (!appendPage) {
     _nextToken = '';
-    tbody.innerHTML = '<tr><td colspan="6" class="text-center py-4 text-muted"><i class="fas fa-spinner fa-spin me-1"></i> Loading...</td></tr>';
+    tbody.innerHTML = `<tr><td colspan="6" class="text-center py-4 text-muted"><i class="fas fa-spinner fa-spin me-1"></i> ${search ? 'Searching objects...' : 'Loading...'}</td></tr>`;
   }
-  const search = document.getElementById('s3SearchInput').value.trim();
   const params = new URLSearchParams({ bucket: _curBucket, prefix: _curPrefix, search });
   if (appendPage && _nextToken) params.set('token', _nextToken);
 
   try {
     const res = await fetch(`/api/cluster/s3/${encodeURIComponent(STORAGE_ID)}/list?${params.toString()}`);
+    if (reqSeq !== _loadReqSeq) return;
     const json = await res.json();
     if (!res.ok || !json.success) {
       showMsg(json.message || 'Unable to list S3 objects.', true);
@@ -410,12 +413,18 @@ async function loadS3Objects(appendPage) {
     if (appendPage) {
       tbody.insertAdjacentHTML('beforeend', rowsHtml);
     } else {
-      tbody.innerHTML = rowsHtml || '<tr><td colspan="6" class="text-center py-4 text-muted">Folder is empty.</td></tr>';
+      const emptyMsg = search
+        ? `No matching objects found for "${escHtml(search)}".${d.is_truncated ? ' Click Load Next Page to continue scanning.' : ''}`
+        : 'Folder is empty.';
+      tbody.innerHTML = rowsHtml || `<tr><td colspan="6" class="text-center py-4 text-muted">${emptyMsg}</td></tr>`;
     }
     document.getElementById('s3MasterCb').checked = false;
     updateSelectionUI();
     loadMoreBtn.classList.toggle('d-none', !d.is_truncated);
-    document.getElementById('s3FooterInfo').textContent = `${(d.folders || []).length} folder(s), ${(d.files || []).length} file(s) shown`;
+    const baseInfo = `${(d.folders || []).length} folder(s), ${(d.files || []).length} file(s) shown`;
+    document.getElementById('s3FooterInfo').textContent = search
+      ? `${baseInfo} (scanned ${d.scanned_count || 0} object(s)${d.is_truncated ? ', more available' : ''})`
+      : baseInfo;
   } catch (err) {
     showMsg('Error loading objects: ' + err.message, true);
   }
