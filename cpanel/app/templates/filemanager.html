@@ -6,33 +6,40 @@
   <div class="card-body py-2 px-3 d-flex align-items-center gap-2 flex-wrap">
     <nav aria-label="breadcrumb" class="me-auto">
       <ol class="breadcrumb mb-0 small">
+        {% if current_path == '/' %}
+        <li class="breadcrumb-item active"><i class="fas fa-hdd"></i> /</li>
+        {% else %}
+        <li class="breadcrumb-item">
+          <a href="{{ url_for('filemanager_route') }}?path=%2F" class="text-decoration-none"><i class="fas fa-hdd"></i> /</a>
+        </li>
         {% set parts = current_path.split('/') %}
         {% set ns = namespace(acc='') %}
-        <li class="breadcrumb-item">
-          <a href="{{ url_for('filemanager_route') }}?path=/" class="text-decoration-none"><i class="fas fa-hdd"></i>
-            /</a>
-        </li>
         {% for part in parts if part %}
         {% set ns.acc = ns.acc + '/' + part %}
         {% if loop.last %}
         <li class="breadcrumb-item active">{{ part }}</li>
         {% else %}
         <li class="breadcrumb-item">
-          <a href="{{ url_for('filemanager_route') }}?path={{ ns.acc }}" class="text-decoration-none">{{ part }}</a>
+          <a href="{{ url_for('filemanager_route') }}?path={{ ns.acc|urlencode }}" class="text-decoration-none">{{ part }}</a>
         </li>
         {% endif %}
         {% endfor %}
+        {% endif %}
       </ol>
     </nav>
     <button class="btn btn-sm btn-outline-primary" onclick="showNewFolderModal()"><i
         class="fas fa-folder-plus me-1"></i> New Folder</button>
     <button class="btn btn-sm btn-outline-success" onclick="showUploadModal()"><i class="fas fa-upload me-1"></i>
       Upload</button>
+    <button class="btn btn-sm btn-outline-info" id="copyBtn" onclick="showBulkTransferModal('copy')" disabled><i
+        class="fas fa-copy me-1"></i> Copy</button>
+    <button class="btn btn-sm btn-outline-dark" id="moveBtn" onclick="showBulkTransferModal('move')" disabled><i
+        class="fas fa-arrows-alt me-1"></i> Move</button>
     <button class="btn btn-sm btn-outline-warning" id="compressBtn" onclick="showCompressModal()" disabled><i
         class="fas fa-file-archive me-1"></i> Compress</button>
     <button class="btn btn-sm btn-outline-danger" id="bulkDeleteBtn" onclick="confirmBulkDelete()" disabled><i
         class="fas fa-trash me-1"></i> Delete Selected</button>
-    <a href="{{ url_for('filemanager_route') }}?path={{ parent_path }}"
+    <a href="{{ url_for('filemanager_route') }}?path={{ parent_path|urlencode }}"
       class="btn btn-sm btn-outline-secondary {% if current_path == '/' %}disabled{% endif %}">
       <i class="fas fa-arrow-up me-1"></i> Up
     </a>
@@ -68,37 +75,56 @@
             <td><input type="checkbox" class="row-check" value="{{ e.name }}"></td>
             <td>
               {% if e.is_dir %}
-              <a href="{{ url_for('filemanager_route') }}?path={{ e.path }}"
+              <a href="{{ url_for('filemanager_route') }}?path={{ e.path|urlencode }}"
                 class="text-decoration-none text-warning fw-semibold">
                 <i class="fas fa-folder me-2"></i>{{ e.name }}
               </a>
+              {% elif e.is_link %}
+              <span class="text-muted"><i class="fas fa-link me-2 text-info"></i>{{ e.name }} <span class="badge bg-light text-muted border ms-1">link</span></span>
               {% else %}
               <span><i class="fas fa-file-alt me-2 text-secondary"></i>{{ e.name }}</span>
               {% endif %}
             </td>
             <td class="text-muted">
               {% if e.size is not none %}
-              {% if e.size < 1024 %}{{ e.size }} B {% elif e.size < 1048576 %}{{ (e.size/1024)|round(1) }} KB {% else
-                %}{{ (e.size/1048576)|round(2) }} MB{% endif %} {% else %}—{% endif %} </td>
+              {% if e.size < 1024 %}{{ e.size }} B{% elif e.size < 1048576 %}{{ (e.size/1024)|round(1) }} KB{% else %}{{ (e.size/1048576)|round(2) }} MB{% endif %}
+              {% else %}—{% endif %}
+            </td>
             <td><code class="small">{{ e.perms }}</code></td>
             <td class="text-muted">{{ e.mtime|int|datetimeformat }}</td>
             <td class="text-end">
               <div class="d-flex gap-1 justify-content-end">
-                {% if not e.is_dir %}
-                <a href="{{ url_for('filemanager_download') }}?path={{ e.path }}"
+                {% if not e.is_dir and not e.is_link %}
+                <a href="{{ url_for('filemanager_download') }}?path={{ e.path|urlencode }}"
                   class="btn btn-sm btn-outline-secondary" title="Download"><i class="fas fa-download"></i></a>
-                <button class="btn btn-sm btn-outline-primary" onclick="openEditor('{{ e.path|e }}', '{{ e.name|e }}')"
+                <button type="button" class="btn btn-sm btn-outline-primary"
+                  data-path="{{ e.path }}" data-name="{{ e.name }}"
+                  onclick="openEditor(this.dataset.path, this.dataset.name)"
                   title="Edit"><i class="fas fa-edit"></i></button>
                 {% if e.is_archive %}
-                <button class="btn btn-sm btn-outline-info" onclick="confirmExtract('{{ e.path|e }}', '{{ e.name|e }}')"
+                <button type="button" class="btn btn-sm btn-outline-info"
+                  data-path="{{ e.path }}" data-name="{{ e.name }}"
+                  onclick="confirmExtract(this.dataset.path, this.dataset.name)"
                   title="Extract"><i class="fas fa-box-open"></i></button>
                 {% endif %}
                 {% endif %}
-                <button class="btn btn-sm btn-outline-warning"
-                  onclick="showRenameModal('{{ e.path|e }}', '{{ e.name|e }}')" title="Rename"><i
+                {% if not e.is_link %}
+                <button type="button" class="btn btn-sm btn-outline-info"
+                  data-name="{{ e.name }}"
+                  onclick="showTransferModal('copy', [this.dataset.name])" title="Copy"><i
+                    class="fas fa-copy"></i></button>
+                <button type="button" class="btn btn-sm btn-outline-secondary"
+                  data-name="{{ e.name }}"
+                  onclick="showTransferModal('move', [this.dataset.name])" title="Move"><i
+                    class="fas fa-arrows-alt"></i></button>
+                <button type="button" class="btn btn-sm btn-outline-warning"
+                  data-path="{{ e.path }}" data-name="{{ e.name }}"
+                  onclick="showRenameModal(this.dataset.path, this.dataset.name)" title="Rename"><i
                     class="fas fa-pen"></i></button>
-                <button class="btn btn-sm btn-outline-danger"
-                  onclick="confirmDelete('{{ e.path|e }}', '{{ e.name|e }}')" title="Delete"><i
+                {% endif %}
+                <button type="button" class="btn btn-sm btn-outline-danger"
+                  data-path="{{ e.path }}" data-name="{{ e.name }}"
+                  onclick="confirmDelete(this.dataset.path, this.dataset.name)" title="Delete"><i
                     class="fas fa-trash"></i></button>
               </div>
             </td>
@@ -162,6 +188,57 @@
         <div class="modal-footer">
           <button type="button" class="btn btn-secondary btn-sm" id="uploadCancelBtn" data-bs-dismiss="modal">Cancel</button>
           <button type="submit" id="uploadSubmitBtn" class="btn btn-success btn-sm"><i class="fas fa-upload me-1"></i> Upload</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<!-- Copy / Move Modal -->
+<div class="modal fade" id="transferModal" tabindex="-1">
+  <div class="modal-dialog">
+    <div class="modal-content">
+      <form method="POST" action="{{ url_for('filemanager_route') }}" id="transferForm">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="action" id="transferAction" value="copy">
+        <input type="hidden" name="source_dir" value="{{ current_path }}">
+        <input type="hidden" name="redirect_path" value="{{ current_path }}">
+        <div id="transferNamesContainer"></div>
+        <div class="modal-header">
+          <h6 class="modal-title" id="transferModalTitle"><i class="fas fa-copy me-2"></i>Copy Selected</h6>
+          <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+        </div>
+        <div class="modal-body">
+          <div class="alert alert-light border py-2 px-3 small mb-3" id="transferSummary"></div>
+
+          <div class="mb-2">
+            <label class="form-label fw-semibold small text-muted">Destination Folder Path</label>
+            <div class="input-group input-group-sm">
+              <input type="text" class="form-control font-monospace" name="dest_dir" id="transferDestInput" required>
+              <button type="button" class="btn btn-outline-secondary" onclick="loadTransferDirs(document.getElementById('transferDestInput').value)" title="Open Folder">
+                <i class="fas fa-folder-open"></i> Browse
+              </button>
+              <button type="button" class="btn btn-outline-secondary" id="transferBrowserUpBtn" onclick="transferBrowseUp()" title="Parent Folder">
+                <i class="fas fa-arrow-up"></i>
+              </button>
+            </div>
+          </div>
+
+          <div class="border rounded mb-3" style="max-height: 200px; overflow-y: auto;">
+            <div class="bg-light px-2 py-1 border-bottom small text-muted font-monospace" id="transferCurrentBrowsePath"></div>
+            <div class="list-group list-group-flush small" id="transferDirList"></div>
+          </div>
+
+          <div class="form-check">
+            <input class="form-check-input" type="checkbox" name="overwrite" value="1" id="transferOverwrite">
+            <label class="form-check-label small text-muted" for="transferOverwrite">
+              Overwrite existing files or folders in destination
+            </label>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Cancel</button>
+          <button type="submit" class="btn btn-primary btn-sm" id="transferSubmitBtn">Copy Here</button>
         </div>
       </form>
     </div>
@@ -255,34 +332,108 @@
 
 <!-- Editor Modal -->
 <div class="modal fade" id="editorModal" tabindex="-1" data-bs-backdrop="static">
-  <div class="modal-dialog modal-xl modal-dialog-scrollable">
+  <div class="modal-dialog modal-xl modal-dialog-scrollable" id="editorModalDialog">
     <div class="modal-content">
-      <form method="POST" action="{{ url_for('filemanager_route') }}">
+      <form method="POST" action="{{ url_for('filemanager_route') }}" id="editorForm">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <input type="hidden" name="action" value="save">
         <input type="hidden" name="redirect_path" value="{{ current_path }}">
         <input type="hidden" name="path" id="editorPath">
-        <div class="modal-header py-2">
-          <h6 class="modal-title"><i class="fas fa-file-code me-2"></i><span id="editorFilename"></span></h6>
-          <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+        <div class="modal-header py-2 bg-dark text-light border-secondary">
+          <div class="d-flex align-items-center gap-2 overflow-hidden">
+            <i class="fas fa-file-code text-info"></i>
+            <h6 class="modal-title mb-0 text-truncate" id="editorFilename"></h6>
+            <span class="badge bg-secondary font-monospace d-none d-md-inline" id="editorModeBadge">text</span>
+            <span class="badge bg-warning text-dark d-none" id="editorDirtyBadge">Unsaved</span>
+          </div>
+          <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+        </div>
+        <div id="editorToolbar" class="bg-light border-bottom px-3 py-1 d-flex align-items-center gap-2 flex-wrap small" style="display:none !important;">
+          <div class="d-flex align-items-center gap-1">
+            <label class="text-muted mb-0" for="editorModeSelect">Syntax:</label>
+            <select id="editorModeSelect" class="form-select form-select-sm py-0" style="width:auto;" onchange="changeEditorMode(this.value)">
+              <option value="ace/mode/php">PHP</option>
+              <option value="ace/mode/javascript">JavaScript</option>
+              <option value="ace/mode/typescript">TypeScript</option>
+              <option value="ace/mode/jsx">JSX / React</option>
+              <option value="ace/mode/tsx">TSX</option>
+              <option value="ace/mode/html">HTML / Blade</option>
+              <option value="ace/mode/css">CSS</option>
+              <option value="ace/mode/scss">SCSS</option>
+              <option value="ace/mode/python">Python</option>
+              <option value="ace/mode/json">JSON</option>
+              <option value="ace/mode/yaml">YAML</option>
+              <option value="ace/mode/sql">SQL</option>
+              <option value="ace/mode/sh">Bash / .env</option>
+              <option value="ace/mode/nginx">Nginx</option>
+              <option value="ace/mode/apache_conf">Apache / .htaccess</option>
+              <option value="ace/mode/ini">INI / Conf</option>
+              <option value="ace/mode/xml">XML / SVG</option>
+              <option value="ace/mode/markdown">Markdown</option>
+              <option value="ace/mode/dockerfile">Dockerfile</option>
+              <option value="ace/mode/text">Plain Text</option>
+            </select>
+          </div>
+          <div class="d-flex align-items-center gap-1">
+            <label class="text-muted mb-0" for="editorThemeSelect">Theme:</label>
+            <select id="editorThemeSelect" class="form-select form-select-sm py-0" style="width:auto;" onchange="changeEditorTheme(this.value)">
+              <option value="ace/theme/tomorrow_night">Tomorrow Night (Dark)</option>
+              <option value="ace/theme/monokai">Monokai (Dark)</option>
+              <option value="ace/theme/dracula">Dracula (Dark)</option>
+              <option value="ace/theme/github">GitHub (Light)</option>
+              <option value="ace/theme/chrome">Chrome (Light)</option>
+            </select>
+          </div>
+          <div class="d-flex align-items-center gap-1">
+            <label class="text-muted mb-0" for="editorFontSelect">Size:</label>
+            <select id="editorFontSelect" class="form-select form-select-sm py-0" style="width:auto;" onchange="changeEditorFontSize(this.value)">
+              <option value="12">12px</option>
+              <option value="13">13px</option>
+              <option value="14" selected>14px</option>
+              <option value="16">16px</option>
+            </select>
+          </div>
+          <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2" id="editorWrapBtn" onclick="toggleEditorWrap()" title="Toggle Word Wrap">
+            <i class="fas fa-align-left me-1"></i>Wrap
+          </button>
+          <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2" onclick="openEditorFind()" title="Find &amp; Replace (Ctrl+F / Ctrl+H)">
+            <i class="fas fa-search me-1"></i>Find
+          </button>
+          <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2 ms-auto" id="editorFullscreenBtn" onclick="toggleEditorFullscreen()" title="Toggle Fullscreen">
+            <i class="fas fa-expand"></i>
+          </button>
         </div>
         <div class="modal-body p-0">
           <div id="editorLoading" class="text-center py-5"><i class="fas fa-spinner fa-spin fa-2x text-muted"></i></div>
+          <div id="aceEditorContainer" style="display:none;height:65vh;width:100%;"></div>
           <textarea name="content" id="editorContent" class="form-control font-monospace"
-            style="display:none;height:65vh;resize:none;border-radius:0;border:none;font-size:13px;"></textarea>
+            style="display:none;height:65vh;resize:none;border-radius:0;border:none;font-size:13px;" spellcheck="false"></textarea>
           <div id="editorError" class="alert alert-danger m-3" style="display:none;"></div>
         </div>
-        <div class="modal-footer py-2">
-          <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Close</button>
-          <button type="submit" class="btn btn-primary btn-sm" id="editorSaveBtn" style="display:none;"><i
-              class="fas fa-save me-1"></i> Save</button>
+        <div class="modal-footer py-2 d-flex justify-content-between align-items-center">
+          <div class="small text-muted font-monospace d-flex align-items-center gap-3">
+            <span id="editorCursorPos">Ln 1, Col 1</span>
+            <span class="d-none d-sm-inline">Ctrl+S to save • Ctrl+F to find</span>
+          </div>
+          <div class="d-flex gap-2">
+            <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Close</button>
+            <button type="submit" class="btn btn-primary btn-sm" id="editorSaveBtn" style="display:none;"><i
+                class="fas fa-save me-1"></i> Save</button>
+          </div>
         </div>
       </form>
     </div>
   </div>
 </div>
 
+<script src="https://cdn.jsdelivr.net/npm/ace-builds@1.36.2/src-min-noconflict/ace.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/ace-builds@1.36.2/src-min-noconflict/ext-modelist.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/ace-builds@1.36.2/src-min-noconflict/ext-searchbox.js"></script>
+
 <script>
+  const CURRENT_PATH = {{ current_path|tojson }};
+  let transferParentPath = CURRENT_PATH;
+
   // Select all / row checkboxes
   document.getElementById('selectAll').addEventListener('change', function () {
     document.querySelectorAll('.row-check').forEach(c => c.checked = this.checked);
@@ -296,6 +447,8 @@
 
   function updateSelectionBtns() {
     const any = getSelectedNames().length > 0;
+    document.getElementById('copyBtn').disabled = !any;
+    document.getElementById('moveBtn').disabled = !any;
     document.getElementById('compressBtn').disabled = !any;
     document.getElementById('bulkDeleteBtn').disabled = !any;
   }
@@ -323,12 +476,79 @@
     new bootstrap.Modal(document.getElementById('compressModal')).show();
   }
 
-  function confirmBulkDelete() {
+  function showBulkTransferModal(mode) {
     const checked = getSelectedNames();
     if (!checked.length) return;
-    if (!confirm(`Delete ${checked.length} selected item(s)? This cannot be undone.`)) return;
-    populateNamesContainer('bulkDeleteNamesContainer', checked);
-    document.getElementById('bulkDeleteForm').submit();
+    showTransferModal(mode, checked);
+  }
+
+  function showTransferModal(mode, names) {
+    if (!names || !names.length) return;
+    const isCopy = mode === 'copy';
+    document.getElementById('transferAction').value = isCopy ? 'copy' : 'move';
+    document.getElementById('transferModalTitle').innerHTML = isCopy
+      ? '<i class="fas fa-copy me-2 text-info"></i>Copy Files / Folders'
+      : '<i class="fas fa-arrows-alt me-2 text-secondary"></i>Move Files / Folders';
+    document.getElementById('transferSubmitBtn').textContent = isCopy ? 'Copy Here' : 'Move Here';
+    document.getElementById('transferOverwrite').checked = false;
+
+    populateNamesContainer('transferNamesContainer', names);
+
+    const summaryEl = document.getElementById('transferSummary');
+    const preview = names.slice(0, 4).join(', ') + (names.length > 4 ? ` (+${names.length - 4} more)` : '');
+    summaryEl.textContent = `${names.length} item${names.length === 1 ? '' : 's'} selected: ${preview}`;
+
+    document.getElementById('transferDestInput').value = CURRENT_PATH;
+    loadTransferDirs(CURRENT_PATH);
+    new bootstrap.Modal(document.getElementById('transferModal')).show();
+  }
+
+  function loadTransferDirs(targetPath) {
+    const listEl = document.getElementById('transferDirList');
+    const pathLabel = document.getElementById('transferCurrentBrowsePath');
+    const upBtn = document.getElementById('transferBrowserUpBtn');
+    listEl.innerHTML = '<div class="list-group-item text-muted text-center py-3"><i class="fas fa-spinner fa-spin me-1"></i> Loading folders...</div>';
+
+    fetch('{{ url_for("filemanager_dirs") }}?path=' + encodeURIComponent(targetPath || CURRENT_PATH))
+      .then(r => r.json().then(data => ({ ok: r.ok, data })))
+      .then(({ ok, data }) => {
+        if (!ok || data.error) {
+          listEl.innerHTML = '';
+          const errItem = document.createElement('div');
+          errItem.className = 'list-group-item text-danger py-2';
+          errItem.textContent = data.error || 'Unable to load directory.';
+          listEl.appendChild(errItem);
+          return;
+        }
+        document.getElementById('transferDestInput').value = data.current_path;
+        pathLabel.textContent = 'Browsing: ' + data.current_path;
+        transferParentPath = data.parent_path;
+        upBtn.disabled = data.current_path === data.root_path;
+
+        listEl.innerHTML = '';
+        if (!data.dirs.length) {
+          listEl.innerHTML = '<div class="list-group-item text-muted py-2">No subfolders in this directory.</div>';
+          return;
+        }
+        data.dirs.forEach(d => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'list-group-item list-group-item-action d-flex align-items-center gap-2 py-2';
+          btn.innerHTML = '<i class="fas fa-folder text-warning"></i>';
+          const span = document.createElement('span');
+          span.textContent = d.name;
+          btn.appendChild(span);
+          btn.addEventListener('click', () => loadTransferDirs(d.path));
+          listEl.appendChild(btn);
+        });
+      })
+      .catch(() => {
+        listEl.innerHTML = '<div class="list-group-item text-danger py-2">Failed to load folders.</div>';
+      });
+  }
+
+  function transferBrowseUp() {
+    if (transferParentPath) loadTransferDirs(transferParentPath);
   }
 
   function showRenameModal(path, name) {
@@ -343,19 +563,173 @@
     document.getElementById('deleteForm').submit();
   }
 
+  function confirmBulkDelete() {
+    const checked = getSelectedNames();
+    if (!checked.length) return;
+    const preview = checked.slice(0, 5).join(', ') + (checked.length > 5 ? ` (+${checked.length - 5} more)` : '');
+    if (!confirm(`Delete ${checked.length} selected item(s) (${preview})? This cannot be undone.`)) return;
+    populateNamesContainer('bulkDeleteNamesContainer', checked);
+    document.getElementById('bulkDeleteForm').submit();
+  }
+
   function confirmExtract(path, name) {
     if (!confirm('Extract "' + name + '" into the current folder?')) return;
     document.getElementById('extractPath').value = path;
     document.getElementById('extractForm').submit();
   }
 
+  let aceEditor = null;
+  let editorDirty = false;
+  let editorWrapEnabled = false;
+
+  if (typeof ace !== 'undefined') {
+    ace.config.set('basePath', 'https://cdn.jsdelivr.net/npm/ace-builds@1.36.2/src-min-noconflict');
+    ace.config.set('useWorker', false);
+  }
+
+  function detectAceMode(filePath, fileName) {
+    const lower = (fileName || '').toLowerCase();
+    const fullLower = (filePath || '').toLowerCase();
+    if (lower.startsWith('.env') || lower === '.npmrc' || lower === '.bashrc' || lower === '.profile') return 'ace/mode/sh';
+    if (lower === '.htaccess' || fullLower.includes('/apache2/sites-')) return 'ace/mode/apache_conf';
+    if (fullLower.includes('/nginx/sites-') || fullLower.includes('/nginx/conf.d/') || lower === 'nginx.conf') return 'ace/mode/nginx';
+    if (lower.endsWith('.blade.php')) return 'ace/mode/php';
+    if (lower.endsWith('.mjs') || lower.endsWith('.cjs')) return 'ace/mode/javascript';
+    if (lower.endsWith('.tsx')) return 'ace/mode/tsx';
+    if (lower.endsWith('.jsx')) return 'ace/mode/jsx';
+    if (lower.endsWith('.conf') || lower.endsWith('.cnf')) return 'ace/mode/ini';
+    if (lower.endsWith('.svg')) return 'ace/mode/xml';
+    if (typeof ace !== 'undefined') {
+      try {
+        const modelist = ace.require('ace/ext/modelist');
+        if (modelist) return modelist.getModeForPath(fileName).mode;
+      } catch (e) {}
+    }
+    return 'ace/mode/text';
+  }
+
+  function initAceEditorIfNeeded() {
+    if (aceEditor || typeof ace === 'undefined') return aceEditor;
+    aceEditor = ace.edit('aceEditorContainer');
+    const savedTheme = localStorage.getItem('litecpanel_editor_theme') || 'ace/theme/tomorrow_night';
+    const savedFont = localStorage.getItem('litecpanel_editor_fontsize') || '14';
+    aceEditor.setTheme(savedTheme);
+    aceEditor.setOptions({
+      fontSize: savedFont + 'px',
+      showPrintMargin: false,
+      enableBasicAutocompletion: false,
+      tabSize: 4,
+      useSoftTabs: true,
+      scrollPastEnd: 0.25,
+    });
+    aceEditor.session.setUseWorker(false);
+
+    const themeSel = document.getElementById('editorThemeSelect');
+    if (themeSel) themeSel.value = savedTheme;
+    const fontSel = document.getElementById('editorFontSelect');
+    if (fontSel) fontSel.value = savedFont;
+
+    aceEditor.session.on('change', function () {
+      document.getElementById('editorContent').value = aceEditor.getValue();
+      if (!editorDirty) {
+        editorDirty = true;
+        document.getElementById('editorDirtyBadge').classList.remove('d-none');
+      }
+    });
+
+    aceEditor.selection.on('changeCursor', function () {
+      const pos = aceEditor.getCursorPosition();
+      document.getElementById('editorCursorPos').textContent = `Ln ${pos.row + 1}, Col ${pos.column + 1}`;
+    });
+
+    aceEditor.commands.addCommand({
+      name: 'saveFile',
+      bindKey: { win: 'Ctrl-S', mac: 'Command-S' },
+      exec: function () {
+        const form = document.getElementById('editorForm');
+        document.getElementById('editorContent').value = aceEditor.getValue();
+        editorDirty = false;
+        if (form.requestSubmit) form.requestSubmit();
+        else form.submit();
+      }
+    });
+    return aceEditor;
+  }
+
+  function changeEditorMode(mode) {
+    if (!aceEditor) return;
+    aceEditor.session.setMode(mode);
+    const shortName = (mode || 'ace/mode/text').replace('ace/mode/', '');
+    document.getElementById('editorModeBadge').textContent = shortName;
+  }
+
+  function changeEditorTheme(theme) {
+    localStorage.setItem('litecpanel_editor_theme', theme);
+    if (aceEditor) aceEditor.setTheme(theme);
+  }
+
+  function changeEditorFontSize(px) {
+    localStorage.setItem('litecpanel_editor_fontsize', px);
+    if (aceEditor) aceEditor.setFontSize(px + 'px');
+  }
+
+  function toggleEditorWrap() {
+    editorWrapEnabled = !editorWrapEnabled;
+    const btn = document.getElementById('editorWrapBtn');
+    if (btn) btn.classList.toggle('active', editorWrapEnabled);
+    if (aceEditor) aceEditor.session.setUseWrapMode(editorWrapEnabled);
+  }
+
+  function openEditorFind() {
+    if (aceEditor) {
+      aceEditor.focus();
+      aceEditor.execCommand('find');
+    }
+  }
+
+  function toggleEditorFullscreen() {
+    const dlg = document.getElementById('editorModalDialog');
+    const container = document.getElementById('aceEditorContainer');
+    const textarea = document.getElementById('editorContent');
+    const icon = document.querySelector('#editorFullscreenBtn i');
+    const isFs = dlg.classList.toggle('modal-fullscreen');
+    const h = isFs ? 'calc(100vh - 150px)' : '65vh';
+    container.style.height = h;
+    textarea.style.height = h;
+    if (icon) {
+      icon.classList.toggle('fa-expand', !isFs);
+      icon.classList.toggle('fa-compress', isFs);
+    }
+    if (aceEditor) setTimeout(() => aceEditor.resize(), 50);
+  }
+
+  document.getElementById('editorForm').addEventListener('submit', function () {
+    if (aceEditor) {
+      document.getElementById('editorContent').value = aceEditor.getValue();
+    }
+    editorDirty = false;
+  });
+
+  document.getElementById('editorModal').addEventListener('shown.bs.modal', function () {
+    if (aceEditor) {
+      aceEditor.resize();
+      aceEditor.focus();
+    }
+  });
+
   function openEditor(path, name) {
     document.getElementById('editorPath').value = path;
     document.getElementById('editorFilename').textContent = name;
+    document.getElementById('editorFilename').title = path;
     document.getElementById('editorContent').style.display = 'none';
+    document.getElementById('aceEditorContainer').style.display = 'none';
+    document.getElementById('editorToolbar').setAttribute('style', 'display:none !important;');
     document.getElementById('editorLoading').style.display = 'block';
     document.getElementById('editorError').style.display = 'none';
     document.getElementById('editorSaveBtn').style.display = 'none';
+    document.getElementById('editorDirtyBadge').classList.add('d-none');
+    document.getElementById('editorCursorPos').textContent = 'Ln 1, Col 1';
+    editorDirty = false;
     new bootstrap.Modal(document.getElementById('editorModal')).show();
 
     fetch('{{ url_for("filemanager_read") }}?path=' + encodeURIComponent(path))
@@ -367,8 +741,29 @@
           document.getElementById('editorError').style.display = 'block';
         } else {
           document.getElementById('editorContent').value = data.content;
-          document.getElementById('editorContent').style.display = 'block';
           document.getElementById('editorSaveBtn').style.display = 'inline-block';
+
+          const ed = initAceEditorIfNeeded();
+          if (ed) {
+            const detectedMode = detectAceMode(path, name);
+            document.getElementById('editorToolbar').setAttribute('style', 'display:flex !important;');
+            document.getElementById('aceEditorContainer').style.display = 'block';
+
+            ed.setValue(data.content, -1);
+            ed.session.getUndoManager().reset();
+            editorDirty = false;
+            document.getElementById('editorDirtyBadge').classList.add('d-none');
+
+            changeEditorMode(detectedMode);
+            const modeSel = document.getElementById('editorModeSelect');
+            if (modeSel) {
+              const hasOption = [...modeSel.options].some(o => o.value === detectedMode);
+              modeSel.value = hasOption ? detectedMode : 'ace/mode/text';
+            }
+            setTimeout(() => { ed.resize(); ed.focus(); }, 60);
+          } else {
+            document.getElementById('editorContent').style.display = 'block';
+          }
         }
       })
       .catch(() => {

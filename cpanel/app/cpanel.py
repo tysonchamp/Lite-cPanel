@@ -1917,7 +1917,11 @@ def _datetimeformat(ts):
     except Exception:
         return ''
 
-from filemanager_mgr import list_dir, read_file, write_file, create_folder, rename_entry, delete_entry, delete_entries, save_upload, compress_entries, decompress_entry, is_archive
+from filemanager_mgr import (
+    list_dir, list_subdirs, read_file, write_file, create_folder, rename_entry,
+    delete_entry, delete_entries, save_upload, compress_entries, decompress_entry,
+    copy_entries, move_entries, is_archive
+)
 
 @app.route('/filemanager', methods=['GET', 'POST'], strict_slashes=False)
 @login_required
@@ -1926,7 +1930,7 @@ def filemanager_route():
 
     if request.method == 'POST':
         action = request.form.get('action')
-        redirect_path = request.form.get('redirect_path', path)
+        redirect_path = request.form.get('redirect_path') or path
 
         if action == 'mkdir':
             ok, msg = create_folder(request.form.get('path', path), request.form.get('name', ''))
@@ -1954,6 +1958,24 @@ def filemanager_route():
             ok, msg = compress_entries(target_dir, names, archive_name, fmt)
             flash(msg, 'success' if ok else 'danger')
             return redirect(url_for('filemanager_route') + f'?path={quote(target_dir)}')
+
+        elif action == 'copy':
+            source_dir = request.form.get('source_dir') or path
+            names = request.form.getlist('names')
+            dest_dir = request.form.get('dest_dir', '')
+            overwrite = request.form.get('overwrite') == '1'
+            ok, msg = copy_entries(source_dir, names, dest_dir, overwrite=overwrite)
+            flash(msg, 'success' if ok else 'danger')
+            return redirect(url_for('filemanager_route') + f'?path={quote(redirect_path)}')
+
+        elif action == 'move':
+            source_dir = request.form.get('source_dir') or path
+            names = request.form.getlist('names')
+            dest_dir = request.form.get('dest_dir', '')
+            overwrite = request.form.get('overwrite') == '1'
+            ok, msg = move_entries(source_dir, names, dest_dir, overwrite=overwrite)
+            flash(msg, 'success' if ok else 'danger')
+            return redirect(url_for('filemanager_route') + f'?path={quote(redirect_path)}')
 
         elif action == 'extract':
             ok, msg = decompress_entry(request.form.get('path', ''), os.path.dirname(request.form.get('path', '')))
@@ -2004,6 +2026,16 @@ def filemanager_read():
     if err:
         return jsonify({'error': err})
     return jsonify({'content': content})
+
+@app.route('/filemanager/dirs')
+@login_required
+def filemanager_dirs():
+    from flask import jsonify
+    path = request.args.get('path') or '/'
+    data, err = list_subdirs(path)
+    if err:
+        return jsonify({'error': err}), 400
+    return jsonify(data)
 
 @app.route('/filemanager/download')
 @login_required
