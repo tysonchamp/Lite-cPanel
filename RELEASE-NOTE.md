@@ -1,6 +1,35 @@
 # Updates:
 
 
+## 27.12.2026 (Cluster Management, S3 File Manager, Server Migration, OS Updates & UI Redesign)
+
+1. **Multi-Server / Cluster Management (`cluster_mgr.py`, `cluster.html`)**:
+   - Monitor and manage multiple `Lite-cPanel` servers over SSH from a single control plane with Fernet-encrypted credentials (password, custom key, or shared Ed25519 migration key).
+   - Added live remote APT update checks via `apt -qq list --upgradable` (reporting pending updates, security updates, and reboot-required status even without a pre-existing cache file).
+   - Added a **Remote APT Updates** modal (`Run apt update`, `Install All Updates`, package list with security badges), **Edit Node Details** modal (change IP to hostname, ports, tags, and auth while preserving existing encrypted secrets), and remote **Server Reboot** action.
+   - Smart **Open Remote Panel** URLs: automatically uses `https://` for hostnames and `http://` for IPv4/IPv6 addresses (omitting default ports `443`/`80`).
+   - Added a **Cluster Overview** card directly on the main **Dashboard** showing cached fleet health, counts, and S3 shortcuts immediately on login (plus a non-blocking **Refresh Nodes** button).
+   - Fixed the clipped **Manage** dropdown inside `.table-responsive` using Popper fixed positioning.
+2. **Object Storage / S3 Bucket Manager & File Browser (`s3_mgr.py`, `cluster_s3.html`)**:
+   - Added multi-provider S3 management inside Cluster Manager supporting **AWS S3**, **DigitalOcean Spaces**, **Cloudflare R2**, **Wasabi**, **Backblaze B2**, **MinIO**, and custom S3-compatible endpoints with Fernet-encrypted keys.
+   - Added an in-panel **S3 File Manager** (`/cluster/s3/<storage_id>`) with bucket switching & creation, breadcrumb navigation, prefix search, pagination, multi-file upload, folder creation, inline text editor, streamed downloads, time-limited **Presigned URLs**, rename/move/copy, `private`/`public-read` ACL toggles, bulk & recursive folder deletion, and safe `/var/www` / `/backup` server sync.
+3. **Server-to-Server Migration Tool (`migration_mgr.py`, `migration.html`)**:
+   - Added **Direct SSH Transfer** (`rsync` with `tar`-over-SSH fallback) and portable `.tar.gz` **Migration Bundle** export & import with manifest inspection.
+   - Migrates websites (`/var/www/<domain>` with optional `node_modules`/`.next/cache` exclusion), Nginx/Apache vhosts (with IP rewriting and missing PHP-FPM socket version remapping), Let's Encrypt SSL certificates, MySQL databases & users/grants, MongoDB databases, Pure-FTPd accounts, root cron jobs, Git CI/CD repos & deploy keys, CSF Firewall lists, and backup config.
+   - Enforces path traversal protection, `skip`/`overwrite` conflict handling, and `nginx -t` / `apache2ctl configtest` checks before reload.
+4. **Backup Scope Toggles, Restoration & Persistent Config (`backup_mgr.py`, `run_backup.py`, `backups.html`)**:
+   - Added independent switches to enable/disable **MySQL / MariaDB database backups** and **Website files (`/var/www`) backups** separately (requiring at least one enabled).
+   - Upgraded to a 4-tab UI (`Backup Settings`, `Local Backups`, `Remote FTP / SFTP`, `S3 / Spaces`) with **FTP / FTPS / SFTP** protocol support, predefined schedule interval presets, **S3 custom remote prefix & retention cleanup**, persistent config storage outside the Git repo, **Backup & Restore Log** modal, and background **Restore** from Local, FTP/SFTP, S3, or uploaded `.sql`/`.sql.gz`/`.tar.gz` archives.
+   - Fixed the **Automated Backup Interval** dropdown rendering empty options by unpacking `(value, label)` tuples cleanly in `backups.html`.
+5. **OS Package Updates, Reboot & Password Management (`os_updates_mgr.py`, `run_os_autoupdate.py`, `auth.py`, `server_updates.html`, `account_password.html`)**:
+   - Added an **OS Updates (APT)** manager with live streaming `apt update` and `apt upgrade` (all, security, or selected packages), automatic PHP-FPM reload on PHP upgrades, reboot-required detection, confirmation-gated server reboot modal, and scheduled auto-updates with notifications.
+   - Added system password change support (header modal and `/account/password` page) with current-password verification.
+6. **File Manager Copy, Move & Text Detection (`filemanager_mgr.py`, `filemanager.html`)**:
+   - Added **Copy** and **Move** operations with destination directory browsing, overwrite handling, path validation, and non-binary text detection for the inline file editor.
+7. **Modern Dark/Light UI & Header UX (`base.html`, `dashboard.html`, `login.html`, `ftp.html`, `settings.html`)**:
+   - Redesigned the layout with a collapsible grouped sidebar, quick menu search (`/`), Light/Dark theme toggle with legible `.form-select` option styling, and a refreshed login page.
+   - Replaced the ambiguous top-right power-off **Reboot Server** icon in the header with an explicit **Logout** button (keeping Reboot Server accessible from the Dashboard OS Updates card and the OS Updates page).
+
 ## 12.12.2026 (File Manager Compression Fix & Bulk Delete)
 
 1. **File Manager Compression Path Fix**: Fixed an issue where compressing files or folders only worked inside `/var/www/html` by reading the active directory from the submitted form data (`request.form['path']`) instead of the URL query parameter.

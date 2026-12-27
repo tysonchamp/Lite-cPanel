@@ -1,6 +1,10 @@
 import os
 import pwd
+import re
+import subprocess
 from functools import wraps
+
+SAFE_SYSTEM_USER_RE = re.compile(r'^[a-zA-Z_][a-zA-Z0-9._-]{0,63}$')
 
 try:
     from flask import session, redirect, url_for, flash, request
@@ -123,6 +127,46 @@ def check_system_password(username, password):
         pass
 
     return False
+
+
+def change_system_password(username, new_password, current_password=None, verify_current=True):
+    """Verify current password (when requested) and update a Linux system user's password via chpasswd."""
+    if not username or not isinstance(username, str) or not SAFE_SYSTEM_USER_RE.match(username):
+        return False, "Invalid username."
+
+    if not new_password or not isinstance(new_password, str):
+        return False, "New password is required."
+    if any(ch in new_password for ch in ("\n", "\r", "\x00")):
+        return False, "Password contains invalid control characters."
+    if len(new_password) < 6:
+        return False, "Password must be at least 6 characters long."
+
+    if verify_current:
+        if not current_password or not check_system_password(username, current_password):
+            return False, "Current password is incorrect."
+
+    if os.geteuid() != 0:
+        return False, "System password updates require root privileges on the server."
+
+    try:
+        pwd.getpwnam(username)
+    except KeyError:
+        return False, f"System user '{username}' does not exist."
+
+    try:
+        subprocess.run(
+            ['chpasswd'],
+            input=f"{username}:{new_password}\n",
+            text=True,
+            check=True,
+            capture_output=True,
+        )
+        return True, f"Password updated successfully for {username}."
+    except subprocess.CalledProcessError as e:
+        err = (e.stderr or e.stdout or str(e)).strip()
+        return False, f"Failed to update password: {err}"
+    except Exception as e:
+        return False, f"Failed to update password: {str(e)}"
 
 
 def login_required(f):

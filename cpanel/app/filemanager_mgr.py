@@ -1,19 +1,42 @@
 import os
 import shutil
-import mimetypes
 import subprocess
 
 ROOT_DIR = '/'
 FORBIDDEN = ['/proc', '/sys', '/dev', '/run', '/boot']
 
+
+def _is_within(path, base):
+    """Return True if path equals or resides inside base."""
+    try:
+        return os.path.commonpath([path, base]) == base
+    except ValueError:
+        return False
+
+
+def _validate_entry_name(name):
+    """Validate a single filename or folder name (no slashes, control chars, or dot-links)."""
+    if not name or not isinstance(name, str):
+        return False
+    if '/' in name or '\\' in name or '\x00' in name:
+        return False
+    if name in ('.', '..'):
+        return False
+    return True
+
+
 def _safe_path(path):
-    path = os.path.realpath(os.path.abspath(path))
-    if not path.startswith(ROOT_DIR):
+    """Resolve and validate path against ROOT_DIR and FORBIDDEN system directories."""
+    if not path or not isinstance(path, str) or '\x00' in path:
+        return None
+    resolved = os.path.realpath(os.path.abspath(path))
+    if not _is_within(resolved, ROOT_DIR):
         return None
     for f in FORBIDDEN:
-        if path.startswith(f):
+        if _is_within(resolved, f):
             return None
-    return path
+    return resolved
+
 
 def list_dir(path):
     safe = _safe_path(path)
@@ -24,40 +47,93 @@ def list_dir(path):
         for name in sorted(os.listdir(safe)):
             full = os.path.join(safe, name)
             try:
-                stat = os.stat(full)
-                is_dir = os.path.isdir(full)
+                stat = os.lstat(full)
+                is_link = os.path.islink(full)
+                is_dir = os.path.isdir(full) and not is_link
                 entries.append({
                     'name': name,
                     'path': full,
                     'is_dir': is_dir,
+                    'is_link': is_link,
                     'size': stat.st_size if not is_dir else None,
                     'mtime': stat.st_mtime,
                     'perms': oct(stat.st_mode)[-3:],
                 })
             except Exception:
                 continue
-        return {'path': safe, 'entries': entries, 'parent': os.path.dirname(safe)}, None
+        parent = safe if safe == ROOT_DIR else os.path.dirname(safe)
+        return {'path': safe, 'entries': entries, 'parent': parent}, None
     except PermissionError:
         return None, "Permission denied."
 
+
+def list_subdirs(path):
+    """List subdirectories inside a validated directory for the Copy/Move destination browser."""
+    safe = _safe_path(path)
+    if not safe or not os.path.isdir(safe):
+        return None, "Invalid or inaccessible path."
+    try:
+        dirs = []
+        for name in sorted(os.listdir(safe)):
+            full = os.path.join(safe, name)
+            if os.path.isdir(full) and not os.path.islink(full):
+                if _safe_path(full):
+                    dirs.append({'name': name, 'path': full})
+        parent = safe if safe == ROOT_DIR else os.path.dirname(safe)
+        return {
+            'current_path': safe,
+            'parent_path': parent,
+            'root_path': ROOT_DIR,
+            'dirs': dirs,
+        }, None
+    except PermissionError:
+        return None, "Permission denied."
+
+
+_TEXT_CONTROL_BYTES = frozenset({7, 8, 9, 10, 12, 13, 27})
+
+
+def _decode_text_if_non_binary(raw):
+    """Return decoded text if `raw` bytes look like text, or None if binary."""
+    if not raw:
+        return ""
+    if b'\x00' in raw:
+        return None
+
+    try:
+        text = raw.decode('utf-8')
+        ctrl_count = sum(1 for ch in text if ord(ch) < 32 and ord(ch) not in _TEXT_CONTROL_BYTES)
+        if ctrl_count > max(2, int(len(text) * 0.01)):
+            return None
+        return text
+    except UnicodeDecodeError:
+        sample = raw[:8192]
+        ctrl_count = sum(1 for b in sample if b < 32 and b not in _TEXT_CONTROL_BYTES)
+        high_count = sum(1 for b in sample if b >= 128)
+        if ctrl_count > max(2, int(len(sample) * 0.02)) or high_count > int(len(sample) * 0.30):
+            return None
+        return raw.decode('utf-8', errors='replace')
+
+
 def read_file(path):
+    """Read a text/config file for editing using content-based binary detection."""
     safe = _safe_path(path)
     if not safe or not os.path.isfile(safe):
         return None, "File not found."
     if os.path.getsize(safe) > 2 * 1024 * 1024:
         return None, "File too large to edit (>2MB)."
-    mime = mimetypes.guess_type(safe)[0] or ''
-    if not (mime.startswith('text/') or mime in ('application/json', 'application/xml', 'application/javascript')):
-        # Try reading as text anyway for common config/code extensions
-        ext = os.path.splitext(safe)[1].lower()
-        if ext not in ('.txt','.py','.php','.js','.ts','.html','.htm','.css','.sh','.conf',
-                       '.cfg','.ini','.env','.json','.xml','.yaml','.yml','.md','.sql','.log','.htaccess'):
-            return None, "Binary file — cannot edit."
     try:
-        with open(safe, 'r', errors='replace') as f:
-            return f.read(), None
+        with open(safe, 'rb') as f:
+            raw = f.read()
     except PermissionError:
         return None, "Permission denied."
+    except Exception as e:
+        return None, str(e)
+
+    text = _decode_text_if_non_binary(raw)
+    if text is None:
+        return None, "Binary file — cannot edit."
+    return text, None
 
 def write_file(path, content):
     safe = _safe_path(path)
@@ -174,6 +250,91 @@ def save_upload(parent, file_storage):
         return False, "Permission denied."
     except Exception as e:
         return False, str(e)
+
+def _resolve_source_entries(source_dir, names):
+    """Validate source_dir and each requested entry name inside it."""
+    safe_src_dir = _safe_path(source_dir)
+    if not safe_src_dir or not os.path.isdir(safe_src_dir):
+        return None, None, "Invalid source directory."
+
+    if not names:
+        return None, None, "No files or folders selected."
+
+    resolved = []
+    for name in names:
+        if not _validate_entry_name(name):
+            return None, None, f"Invalid item name: {name}"
+        raw_item = os.path.join(safe_src_dir, name)
+        if os.path.islink(raw_item):
+            return None, None, f"Symlinks cannot be transferred: {name}"
+        safe_item = _safe_path(raw_item)
+        if not safe_item or safe_item == ROOT_DIR or not os.path.exists(safe_item):
+            return None, None, f"Invalid or missing item: {name}"
+        resolved.append((name, safe_item))
+    return safe_src_dir, resolved, None
+
+
+def _transfer_entries(source_dir, names, dest_dir, mode, overwrite=False):
+    """Shared implementation for copy_entries and move_entries."""
+    safe_src_dir, items, err = _resolve_source_entries(source_dir, names)
+    if err:
+        return False, err
+
+    safe_dest_dir = _safe_path(dest_dir)
+    if not safe_dest_dir or not os.path.isdir(safe_dest_dir):
+        return False, "Invalid or inaccessible destination directory."
+
+    if os.path.abspath(safe_src_dir) == os.path.abspath(safe_dest_dir):
+        return False, "Source and destination folders are the same."
+
+    # Pre-validate every item before mutating the filesystem so partial states are minimized
+    planned = []
+    for name, src in items:
+        dst = os.path.abspath(os.path.join(safe_dest_dir, name))
+        if not _safe_path(dst):
+            return False, f"Destination path not allowed for '{name}'."
+        if os.path.isdir(src) and _is_within(dst, src):
+            return False, f"Cannot {mode} '{name}' into itself or its subdirectory."
+        if os.path.lexists(dst) and not overwrite:
+            return False, f"'{name}' already exists in destination. Enable overwrite to replace it."
+        planned.append((name, src, dst))
+
+    completed = 0
+    for name, src, dst in planned:
+        try:
+            if os.path.lexists(dst):
+                if os.path.isdir(dst) and not os.path.islink(dst):
+                    shutil.rmtree(dst)
+                else:
+                    os.remove(dst)
+
+            if mode == 'copy':
+                if os.path.isdir(src):
+                    shutil.copytree(src, dst, symlinks=False)
+                else:
+                    shutil.copy2(src, dst)
+            else:
+                shutil.move(src, dst)
+            completed += 1
+        except PermissionError:
+            return False, f"Permission denied while attempting to {mode} '{name}'."
+        except Exception as e:
+            return False, f"Failed to {mode} '{name}': {str(e)}"
+
+    verb = "Copied" if mode == 'copy' else "Moved"
+    label = "item" if completed == 1 else "items"
+    return True, f"{verb} {completed} {label} to {safe_dest_dir}."
+
+
+def copy_entries(source_dir, names, dest_dir, overwrite=False):
+    """Copy selected files/folders from source_dir into dest_dir."""
+    return _transfer_entries(source_dir, names, dest_dir, mode='copy', overwrite=overwrite)
+
+
+def move_entries(source_dir, names, dest_dir, overwrite=False):
+    """Move selected files/folders from source_dir into dest_dir."""
+    return _transfer_entries(source_dir, names, dest_dir, mode='move', overwrite=overwrite)
+
 
 def compress_entries(parent, names, archive_name, fmt):
     """Compress selected files/folders into an archive inside parent dir."""

@@ -1,123 +1,838 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-bs-theme="light" data-theme="light">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Lite cPanel</title>
     <link rel="icon" type="image/png" href="{{ url_for('static', filename='favicon.png') }}">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet">
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <script>
+        (function () {
+            try {
+                var saved = localStorage.getItem('litecpanel.theme');
+                var theme = (saved === 'dark' || saved === 'light') ? saved : 'light';
+                document.documentElement.setAttribute('data-theme', theme);
+                document.documentElement.setAttribute('data-bs-theme', theme);
+            } catch (e) { }
+        })();
+    </script>
     <style>
-        body { font-family: 'Inter', 'Segoe UI', sans-serif; background-color: #f0f2f5; color: #1a1a1a; }
-        .sidebar { 
-            width: 260px; 
-            background: linear-gradient(180deg, #1e293b 0%, #0f172a 100%); 
-            color: #cbd5e1; 
-            position: fixed; 
-            top: 0; 
-            bottom: 0; 
-            padding: 20px 0; 
-            overflow-y: auto; 
-            box-shadow: 4px 0 10px rgba(0,0,0,0.1);
-            transition: all 0.3s ease;
-            z-index: 1000;
+        :root {
+            --cp-bg: #f3f6fb;
+            --cp-surface: #ffffff;
+            --cp-border: #e4eaf3;
+            --cp-text: #0f172a;
+            --cp-muted: #64748b;
+            --cp-primary: #2563eb;
+            --cp-primary-hover: #1d4ed8;
+            --cp-primary-soft: rgba(37, 99, 235, 0.10);
+            --cp-sidebar-w: 266px;
+            --cp-sidebar-collapsed-w: 74px;
+            --cp-radius: 14px;
+        }
+        html[data-theme="dark"] {
+            --cp-bg: #0b1120;
+            --cp-surface: #111827;
+            --cp-border: #1f2937;
+            --cp-text: #f1f5f9;
+            --cp-muted: #94a3b8;
+        }
+        html[data-theme="dark"] body {
+            background-color: var(--cp-bg);
+            color: var(--cp-text);
+        }
+        html[data-theme="dark"] .header {
+            background: rgba(17, 24, 39, 0.92);
+            border-color: var(--cp-border);
+        }
+        html[data-theme="dark"] .card,
+        html[data-theme="dark"] .stat-card,
+        html[data-theme="dark"] .card-header,
+        html[data-theme="dark"] .card-footer,
+        html[data-theme="dark"] .modal-content,
+        html[data-theme="dark"] .modal-header,
+        html[data-theme="dark"] .modal-footer,
+        html[data-theme="dark"] .list-group-item {
+            background: var(--cp-surface) !important;
+            border-color: var(--cp-border) !important;
+            color: var(--cp-text);
+        }
+        html[data-theme="dark"] .table {
+            --bs-table-bg: transparent;
+            --bs-table-color: var(--cp-text);
+            --bs-table-hover-bg: rgba(59, 130, 246, 0.08);
+            --bs-table-hover-color: #f8fafc;
+        }
+        html[data-theme="dark"] .table thead th,
+        html[data-theme="dark"] .table-light {
+            background-color: #0f172a !important;
+            color: #94a3b8 !important;
+            border-bottom-color: var(--cp-border) !important;
+        }
+        html[data-theme="dark"] .table > :not(caption) > * > * {
+            border-bottom-color: #1f2937;
+            color: var(--cp-text);
+        }
+        html[data-theme="dark"] .user-chip,
+        html[data-theme="dark"] .bg-white,
+        html[data-theme="dark"] .bg-light {
+            background-color: #1e293b !important;
+            color: #e2e8f0 !important;
+            border-color: #334155 !important;
+        }
+        html[data-theme="dark"] .text-dark {
+            color: #f1f5f9 !important;
+        }
+        html[data-theme="dark"] .form-control,
+        html[data-theme="dark"] .form-select,
+        html[data-theme="dark"] .input-group-text {
+            background-color: #0f172a;
+            border-color: #334155;
+            color: #f1f5f9;
+        }
+        html[data-theme="dark"] .form-select option {
+            background-color: #0f172a;
+            color: #f1f5f9;
+        }
+        html[data-theme="dark"] .nav-tabs {
+            border-bottom-color: var(--cp-border);
+        }
+        html[data-theme="dark"] .nav-tabs .nav-link.active {
+            background-color: var(--cp-surface);
+            border-color: var(--cp-border) var(--cp-border) var(--cp-surface);
+            color: #60a5fa;
+        }
+        html[data-theme="dark"] .progress-bar-custom {
+            background: #1e293b;
+        }
+
+        body {
+            font-family: 'Plus Jakarta Sans', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+            background-color: var(--cp-bg);
+            color: var(--cp-text);
+            -webkit-font-smoothing: antialiased;
+        }
+
+        /* Sidebar */
+        .sidebar {
+            width: var(--cp-sidebar-w);
+            background: linear-gradient(180deg, #0b1120 0%, #111b33 65%, #0f172a 100%);
+            color: #cbd5e1;
+            position: fixed;
+            top: 0;
+            bottom: 0;
+            left: 0;
+            padding: 16px 12px 24px;
+            overflow-y: auto;
+            overflow-x: hidden;
+            box-shadow: 6px 0 24px rgba(2, 6, 23, 0.16);
+            transition: width 0.22s ease, transform 0.25s ease;
+            z-index: 1040;
+            display: flex;
+            flex-direction: column;
         }
         .sidebar::-webkit-scrollbar { width: 5px; }
-        .sidebar::-webkit-scrollbar-thumb { background: #334155; border-radius: 10px; }
-        
-        .sidebar-brand { padding: 0 25px 25px; border-bottom: 1px solid rgba(255,255,255,0.05); margin-bottom: 15px; }
-        
-        .sidebar a { 
-            display: flex; 
-            align-items: center; 
-            padding: 12px 25px; 
-            color: #94a3b8; 
-            text-decoration: none; 
-            font-size: 0.88rem; 
-            font-weight: 500;
-            transition: all 0.2s ease;
-            border-left: 3px solid transparent;
-        }
-        .sidebar a i { 
-            width: 20px; 
-            margin-right: 12px; 
-            font-size: 1.1rem; 
-            text-align: center;
-            opacity: 0.7;
-            transition: all 0.2s ease;
-        }
-        .sidebar a:hover { 
-            background: rgba(255,255,255,0.03); 
-            color: #f8fafc; 
-            border-left-color: #3b82f6;
-        }
-        .sidebar a:hover i { opacity: 1; transform: scale(1.1); color: #3b82f6; }
-        
-        .main-content { margin-left: 260px; padding: 25px 35px; min-height: 100vh; }
-        .header { 
-            background: white; 
-            padding: 15px 25px; 
-            margin-bottom: 30px; 
-            border-radius: 12px; 
-            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05); 
-            display: flex; 
-            justify-content: space-between; 
+        .sidebar::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.25); border-radius: 10px; }
+
+        .sidebar-brand {
+            padding: 6px 6px 14px;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+            margin-bottom: 12px;
+            display: flex;
+            flex-direction: column;
             align-items: center;
-            border: 1px solid #e2e8f0;
+            gap: 9px;
+            flex-shrink: 0;
         }
-        
-        /* Card & Utility Styles */
-        .card { border-radius: 12px; border: 1px solid #e2e8f0; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.02); background: white; }
-        .card-header { background: white; padding: 15px 20px; font-weight: 600; font-size: 0.95rem; border-bottom: 1px solid #e2e8f0; }
-        
-        .stat-card { 
-            background: white; 
-            border-radius: 12px; 
-            padding: 24px; 
-            text-align: left; 
-            box-shadow: 0 4px 6px -1px rgba(0,0,0,0.05); 
-            border: 1px solid #e2e8f0;
+        .sidebar-logo-wrap {
+            background: rgba(255, 255, 255, 0.96);
+            border-radius: 12px;
+            padding: 7px 14px;
+            box-shadow: 0 4px 14px rgba(0, 0, 0, 0.22);
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+        }
+        .sidebar-logo-mini {
+            display: none;
+            width: 38px;
+            height: 38px;
+            border-radius: 11px;
+            background: linear-gradient(135deg, var(--cp-primary), var(--cp-primary-hover));
+            color: #fff;
+            font-weight: 800;
+            font-size: 0.95rem;
+            align-items: center;
+            justify-content: center;
+            box-shadow: 0 4px 14px rgba(37, 99, 235, 0.35);
+        }
+        .sidebar-role-pill {
+            font-size: 0.68rem;
+            letter-spacing: 0.08em;
+            text-transform: uppercase;
+            font-weight: 700;
+            padding: 3px 10px;
+            border-radius: 999px;
+            background: rgba(59, 130, 246, 0.16);
+            color: #93c5fd;
+            border: 1px solid rgba(59, 130, 246, 0.28);
+            white-space: nowrap;
+        }
+
+        /* Sidebar Search */
+        .sidebar-search-wrap {
+            position: relative;
+            margin-bottom: 8px;
+            flex-shrink: 0;
+        }
+        .sidebar-search-icon {
+            position: absolute;
+            left: 11px;
+            top: 50%;
+            transform: translateY(-50%);
+            color: #64748b;
+            font-size: 0.78rem;
+            pointer-events: none;
+        }
+        .sidebar-search {
+            width: 100%;
+            background: rgba(255, 255, 255, 0.06);
+            border: 1px solid rgba(148, 163, 184, 0.18);
+            color: #f8fafc;
+            border-radius: 10px;
+            padding: 7px 30px 7px 32px;
+            font-size: 0.8rem;
+            outline: none;
+            transition: border-color 0.15s ease, background 0.15s ease;
+        }
+        .sidebar-search::placeholder { color: #64748b; }
+        .sidebar-search:focus {
+            background: rgba(255, 255, 255, 0.10);
+            border-color: rgba(59, 130, 246, 0.65);
+            box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.20);
+        }
+        .sidebar-search-clear {
+            position: absolute;
+            right: 7px;
+            top: 50%;
+            transform: translateY(-50%);
+            background: transparent;
+            border: 0;
+            color: #94a3b8;
+            font-size: 0.76rem;
+            padding: 2px 5px;
+            cursor: pointer;
+            display: none;
+        }
+        .sidebar-search-clear:hover { color: #fff; }
+        .sidebar-controls {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 0 4px 8px;
+            margin-bottom: 4px;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+            flex-shrink: 0;
+        }
+        .sidebar-ctrl-btn {
+            background: transparent;
+            border: 0;
+            color: #64748b;
+            font-size: 0.68rem;
+            font-weight: 600;
+            padding: 2px 5px;
+            border-radius: 6px;
+            cursor: pointer;
+            transition: color 0.15s ease, background 0.15s ease;
+        }
+        .sidebar-ctrl-btn:hover {
+            color: #e2e8f0;
+            background: rgba(255, 255, 255, 0.06);
+        }
+        .sidebar-search-empty {
+            display: none;
+            text-align: center;
+            padding: 20px 10px;
+            color: #64748b;
+            font-size: 0.78rem;
+        }
+        .sidebar-rail-search-btn {
+            display: none;
+            width: 44px;
+            height: 36px;
+            margin: 0 auto 10px;
+            border-radius: 10px;
+            background: rgba(255, 255, 255, 0.06);
+            border: 1px solid rgba(148, 163, 184, 0.18);
+            color: #94a3b8;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+        }
+        .sidebar-rail-search-btn:hover {
+            background: rgba(255, 255, 255, 0.12);
+            color: #fff;
+        }
+
+        /* Collapsible Groups */
+        .nav-group { margin-bottom: 4px; }
+        .nav-group-toggle {
+            width: 100%;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            background: transparent;
+            border: 0;
+            color: #64748b;
+            font-size: 0.66rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.09em;
+            padding: 9px 11px 6px;
+            border-radius: 8px;
+            cursor: pointer;
+            transition: color 0.15s ease, background 0.15s ease;
+        }
+        .nav-group-toggle:hover {
+            color: #cbd5e1;
+            background: rgba(255, 255, 255, 0.04);
+        }
+        .nav-group.has-active > .nav-group-toggle { color: #93c5fd; }
+        .nav-group-label {
+            display: inline-flex;
+            align-items: center;
+            gap: 7px;
+            min-width: 0;
+            white-space: nowrap;
+        }
+        .nav-group-active-dot {
+            display: none;
+            width: 6px;
+            height: 6px;
+            border-radius: 50%;
+            background: #3b82f6;
+            flex-shrink: 0;
+        }
+        .nav-group.has-active:not(.open) .nav-group-active-dot { display: inline-block; }
+        .nav-group-meta {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            flex-shrink: 0;
+        }
+        .nav-group-count {
+            font-size: 0.62rem;
+            font-weight: 700;
+            color: #64748b;
+            background: rgba(255, 255, 255, 0.06);
+            padding: 1px 6px;
+            border-radius: 999px;
+            transition: opacity 0.15s ease;
+        }
+        .nav-group.open .nav-group-count { opacity: 0; }
+        .nav-group-chevron {
+            font-size: 0.62rem;
             transition: transform 0.2s ease;
         }
-        .stat-card i { font-size: 1.5rem; margin-bottom: 15px; color: #3b82f6; display: block; }
-        .stat-card h3 { margin: 0; font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.05em; color: #64748b; font-weight: 700; }
-        .stat-card p { margin: 8px 0 0; color: #1e293b; font-size: 1.4rem; font-weight: 800; }
-        .progress-bar-custom { height: 6px; border-radius: 3px; background: #f1f5f9; margin-top: 15px; overflow: hidden; }
-        .progress-bar-fill { height: 100%; background: linear-gradient(90deg, #3b82f6, #2563eb); transition: width 0.8s ease; }
+        .nav-group.open .nav-group-chevron { transform: rotate(90deg); }
+        .nav-group-items {
+            display: none;
+            padding: 2px 0 4px;
+        }
+        .nav-group.open > .nav-group-items { display: block; }
+
+        .sidebar a {
+            display: flex;
+            align-items: center;
+            padding: 8px 12px;
+            margin-bottom: 2px;
+            border-radius: 10px;
+            color: #94a3b8;
+            text-decoration: none;
+            font-size: 0.84rem;
+            font-weight: 500;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            transition: all 0.16s ease;
+        }
+        .sidebar a i {
+            width: 20px;
+            margin-right: 11px;
+            font-size: 0.94rem;
+            text-align: center;
+            opacity: 0.82;
+            flex-shrink: 0;
+            transition: all 0.16s ease;
+        }
+        .sidebar a:hover {
+            background: rgba(255, 255, 255, 0.07);
+            color: #f8fafc;
+        }
+        .sidebar a:hover i {
+            opacity: 1;
+            transform: translateX(1px);
+        }
+        .sidebar a.active {
+            background: linear-gradient(90deg, var(--cp-primary), var(--cp-primary-hover));
+            color: #ffffff;
+            font-weight: 600;
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
+        }
+        .sidebar a.active i {
+            color: #ffffff !important;
+            opacity: 1;
+        }
+
+        .sidebar-backdrop {
+            display: none;
+            position: fixed;
+            inset: 0;
+            background: rgba(15, 23, 42, 0.45);
+            backdrop-filter: blur(2px);
+            z-index: 1035;
+        }
+        .sidebar-backdrop.show { display: block; }
+
+        /* Desktop Collapsed Rail Mode */
+        @media (min-width: 992px) {
+            body.sidebar-collapsed .sidebar {
+                width: var(--cp-sidebar-collapsed-w);
+                padding: 16px 8px 20px;
+            }
+            body.sidebar-collapsed .main-content {
+                margin-left: var(--cp-sidebar-collapsed-w);
+            }
+            body.sidebar-collapsed .sidebar-logo-wrap,
+            body.sidebar-collapsed .sidebar-role-pill,
+            body.sidebar-collapsed .sidebar-search-wrap,
+            body.sidebar-collapsed .sidebar-controls,
+            body.sidebar-collapsed .nav-group-toggle,
+            body.sidebar-collapsed .nav-text,
+            body.sidebar-collapsed .sidebar-search-empty {
+                display: none !important;
+            }
+            body.sidebar-collapsed .sidebar-logo-mini { display: inline-flex; }
+            body.sidebar-collapsed .sidebar-rail-search-btn { display: inline-flex; }
+            body.sidebar-collapsed .nav-group-items {
+                display: block !important;
+                padding: 2px 0;
+                border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+                margin-bottom: 4px;
+            }
+            body.sidebar-collapsed .nav-group:last-of-type .nav-group-items { border-bottom: 0; }
+            body.sidebar-collapsed .sidebar a.nav-link-item {
+                justify-content: center;
+                padding: 9px 0;
+            }
+            body.sidebar-collapsed .sidebar a.nav-link-item i {
+                margin-right: 0;
+                font-size: 1.02rem;
+            }
+        }
+
+        /* Main Layout */
+        .main-content {
+            margin-left: var(--cp-sidebar-w);
+            padding: 22px 32px 36px;
+            min-height: 100vh;
+            transition: margin-left 0.22s ease;
+        }
+
+        .header {
+            background: rgba(255, 255, 255, 0.92);
+            backdrop-filter: blur(10px);
+            padding: 14px 22px;
+            margin-bottom: 24px;
+            border-radius: var(--cp-radius);
+            box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 12px;
+            border: 1px solid var(--cp-border);
+            position: sticky;
+            top: 14px;
+            z-index: 1020;
+        }
+        .header h4 {
+            font-weight: 700;
+            font-size: 1.15rem;
+            letter-spacing: -0.02em;
+            color: var(--cp-text);
+        }
+
+        .user-chip {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            background: #f8fafc;
+            border: 1px solid var(--cp-border);
+            padding: 5px 12px 5px 6px;
+            border-radius: 999px;
+            font-size: 0.82rem;
+            color: #334155;
+        }
+        .user-avatar {
+            width: 26px;
+            height: 26px;
+            border-radius: 999px;
+            background: linear-gradient(135deg, #2563eb, #4f46e5);
+            color: #fff;
+            font-weight: 700;
+            font-size: 0.74rem;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        /* Modern Surface & Components */
+        .card {
+            border-radius: var(--cp-radius);
+            border: 1px solid var(--cp-border);
+            box-shadow: 0 1px 3px rgba(15, 23, 42, 0.03), 0 10px 24px -16px rgba(15, 23, 42, 0.14);
+            background: var(--cp-surface);
+            overflow: hidden;
+        }
+        .card-header {
+            background: var(--cp-surface);
+            padding: 14px 20px;
+            font-weight: 600;
+            font-size: 0.94rem;
+            border-bottom: 1px solid var(--cp-border);
+        }
+        .table thead th {
+            font-size: 0.73rem;
+            text-transform: uppercase;
+            letter-spacing: 0.04em;
+            color: var(--cp-muted);
+            font-weight: 700;
+            background-color: #f8fafc;
+            border-bottom: 1px solid var(--cp-border);
+            padding-top: 11px;
+            padding-bottom: 11px;
+        }
+        .table > :not(caption) > * > * {
+            border-bottom-color: #f1f5f9;
+            padding-top: 0.72rem;
+            padding-bottom: 0.72rem;
+        }
+        .table-hover > tbody > tr:hover > * { background-color: #f8fbff; }
+        .form-control, .form-select {
+            border-radius: 9px;
+            border-color: #d7e0ec;
+            font-size: 0.9rem;
+            color: var(--cp-text, #0f172a);
+        }
+        .form-control:focus, .form-select:focus {
+            border-color: var(--cp-primary);
+            box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.14);
+        }
+        .btn {
+            border-radius: 9px;
+            font-weight: 600;
+            font-size: 0.86rem;
+            transition: all 0.16s ease;
+        }
+        .btn-sm {
+            border-radius: 7px;
+            font-size: 0.8rem;
+        }
+        .btn-primary {
+            background-color: var(--cp-primary);
+            border-color: var(--cp-primary);
+        }
+        .btn-primary:hover {
+            background-color: var(--cp-primary-hover);
+            border-color: var(--cp-primary-hover);
+        }
+        .alert {
+            border-radius: 11px;
+            border: 1px solid transparent;
+            box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+        }
+        .modal-content {
+            border-radius: 16px;
+            border: 1px solid var(--cp-border);
+            box-shadow: 0 20px 45px rgba(15, 23, 42, 0.18);
+        }
+        .nav-tabs .nav-link {
+            border-radius: 10px 10px 0 0;
+            color: var(--cp-muted);
+            font-weight: 600;
+        }
+        .nav-tabs .nav-link.active {
+            color: var(--cp-primary);
+            border-color: var(--cp-border) var(--cp-border) var(--cp-surface);
+        }
+
+        .stat-card {
+            background: var(--cp-surface);
+            border-radius: var(--cp-radius);
+            padding: 20px 22px;
+            text-align: left;
+            box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04), 0 10px 24px -16px rgba(15, 23, 42, 0.14);
+            border: 1px solid var(--cp-border);
+            transition: transform 0.2s ease, box-shadow 0.2s ease;
+        }
+        .stat-card:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 12px 28px -14px rgba(15, 23, 42, 0.18);
+        }
+        .stat-card-icon {
+            width: 40px;
+            height: 40px;
+            border-radius: 11px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 1.05rem;
+            margin-bottom: 12px;
+        }
+        .stat-card h3 {
+            margin: 0;
+            font-size: 0.74rem;
+            text-transform: uppercase;
+            letter-spacing: 0.06em;
+            color: var(--cp-muted);
+            font-weight: 700;
+        }
+        .stat-card p {
+            margin: 6px 0 0;
+            color: var(--cp-text);
+            font-size: 1.32rem;
+            font-weight: 800;
+            letter-spacing: -0.02em;
+        }
+        .progress-bar-custom {
+            height: 7px;
+            border-radius: 999px;
+            background: #eef2f7;
+            margin-top: 14px;
+            overflow: hidden;
+        }
+        .progress-bar-fill {
+            height: 100%;
+            border-radius: 999px;
+            background: linear-gradient(90deg, #3b82f6, #2563eb);
+            transition: width 0.6s ease;
+        }
+
+        @media (max-width: 991.98px) {
+            .sidebar { transform: translateX(-100%); }
+            .sidebar.open { transform: translateX(0); }
+            .main-content {
+                margin-left: 0;
+                padding: 16px 16px 28px;
+            }
+        }
     </style>
     {% block extra_head %}{% endblock %}
 </head>
 <body>
-    <div class="sidebar">
-        <div class="sidebar-brand text-center">
-            <img src="{{ url_for('static', filename='logo.png') }}" alt="Lite cPanel" style="width: 130px; mix-blend-mode: screen;">
+    {% set ep = request.endpoint or '' %}
+    <div class="sidebar-backdrop" id="sidebarBackdrop" onclick="toggleMobileSidebar(false)"></div>
+
+    <nav class="sidebar" id="mainSidebar" aria-label="Main Navigation">
+        <div class="sidebar-brand">
+            <a href="{{ url_for('dashboard') }}" class="p-0 m-0 bg-transparent shadow-none" title="Lite cPanel Home">
+                <span class="sidebar-logo-wrap">
+                    <img src="{{ url_for('static', filename='logo.png') }}" alt="Lite cPanel" style="width: 124px; height: auto; display: block;">
+                </span>
+                <span class="sidebar-logo-mini">LC</span>
+            </a>
+            <span class="sidebar-role-pill">
+                <i class="fas fa-bolt me-1"></i>Server Control Panel
+            </span>
         </div>
-        <a href="{{ url_for('dashboard') }}"><i class="fas fa-tachometer-alt"></i> Dashboard</a>
-        <a href="{{ url_for('traffic_monitor') }}"><i class="fas fa-chart-line text-success"></i> Traffic Monitor</a>
-        <a href="{{ url_for('domains') }}"><i class="fas fa-globe"></i> Domains</a>
-        <a href="{{ url_for('nextjs') }}"><i class="fab fa-react text-info"></i> Next.js Apps</a>
-        <a href="{{ url_for('docker_route') }}"><i class="fab fa-docker text-primary"></i> Docker</a>
-        <a href="{{ url_for('cicd_route') }}"><i class="fab fa-git-alt text-danger"></i> Git CI/CD</a>
-        <a href="{{ url_for('process_manager') }}"><i class="fas fa-tasks text-warning"></i> Process Manager</a>
-        <a href="{{ url_for('databases') }}"><i class="fas fa-database"></i> Databases</a>
-        <a href="{{ url_for('mongodb_route') }}"><i class="fas fa-leaf text-success"></i> MongoDB</a>
-        <a href="{{ url_for('redis_route') }}"><i class="fas fa-layer-group text-danger"></i> Redis</a>
-        <a href="{{ url_for('ftp') }}"><i class="fas fa-folder-open"></i> FTP</a>
-        <a href="{{ url_for('filemanager_route') }}"><i class="fas fa-folder-tree"></i> File Manager</a>
-        <a href="{{ url_for('backups') }}"><i class="fas fa-cloud-upload-alt"></i> Backups</a>
-        <a href="{{ url_for('firewall') }}"><i class="fas fa-shield-alt"></i> Firewall</a>
-        <a href="{{ url_for('modsecurity') }}"><i class="fas fa-user-shield"></i> ModSecurity</a>
-        <a href="{{ url_for('terminal') }}"><i class="fas fa-terminal"></i> Terminal</a>
-        <a href="{{ url_for('cron') }}"><i class="fas fa-clock"></i> Cron Jobs</a>
-        <a href="{{ url_for('wordpress') }}"><i class="fab fa-wordpress"></i> WordPress</a>
-        <a href="{{ url_for('settings') }}"><i class="fas fa-cogs"></i> Settings</a>
-        <a href="{{ url_for('logout') }}"><i class="fas fa-sign-out-alt"></i> Logout</a>
-    </div>
+
+        <button type="button" class="sidebar-rail-search-btn" onclick="expandSidebarAndSearch()" title="Search Menu (/)">
+            <i class="fas fa-search"></i>
+        </button>
+
+        <div class="sidebar-search-wrap">
+            <i class="fas fa-search sidebar-search-icon"></i>
+            <input type="text" id="sidebarSearch" class="sidebar-search" placeholder="Search menu... (/)" autocomplete="off" oninput="filterSidebarMenu(this.value)">
+            <button type="button" id="sidebarSearchClear" class="sidebar-search-clear" onclick="clearSidebarSearch()" title="Clear search">
+                <i class="fas fa-times"></i>
+            </button>
+        </div>
+
+        <div class="sidebar-controls">
+            <button type="button" class="sidebar-ctrl-btn" onclick="setAllNavGroups(true)" title="Expand all menu groups">
+                <i class="fas fa-chevron-down me-1"></i>Expand All
+            </button>
+            <button type="button" class="sidebar-ctrl-btn" onclick="setAllNavGroups(false)" title="Collapse all menu groups">
+                <i class="fas fa-chevron-right me-1"></i>Collapse All
+            </button>
+        </div>
+
+        {% set grp_overview_active = ep in ('dashboard', 'traffic_monitor', 'traffic_report') %}
+        <div class="nav-group open {% if grp_overview_active %}has-active{% endif %}" data-group="overview">
+            <button type="button" class="nav-group-toggle" onclick="toggleNavGroup(this)">
+                <span class="nav-group-label"><span class="nav-group-active-dot"></span>Overview</span>
+                <span class="nav-group-meta"><span class="nav-group-count">2</span><i class="fas fa-chevron-right nav-group-chevron"></i></span>
+            </button>
+            <div class="nav-group-items">
+                <a href="{{ url_for('dashboard') }}" class="nav-link-item {{ 'active' if ep == 'dashboard' else '' }}" title="Dashboard" data-label="dashboard home overview">
+                    <i class="fas fa-th-large"></i> <span class="nav-text">Dashboard</span>
+                </a>
+                <a href="{{ url_for('traffic_monitor') }}" class="nav-link-item {{ 'active' if ep in ('traffic_monitor', 'traffic_report') else '' }}" title="Traffic Monitor" data-label="traffic monitor analytics goaccess">
+                    <i class="fas fa-chart-line text-success"></i> <span class="nav-text">Traffic Monitor</span>
+                </a>
+            </div>
+        </div>
+
+        {% set grp_web_active = ep in ('domains', 'nextjs', 'process_manager', 'docker_route', 'wordpress', 'cicd_route', 'domain_logs', 'edit_vhost') %}
+        <div class="nav-group {% if grp_web_active %}open has-active{% endif %}" data-group="web">
+            <button type="button" class="nav-group-toggle" onclick="toggleNavGroup(this)">
+                <span class="nav-group-label"><span class="nav-group-active-dot"></span>Web &amp; Apps</span>
+                <span class="nav-group-meta"><span class="nav-group-count">6</span><i class="fas fa-chevron-right nav-group-chevron"></i></span>
+            </button>
+            <div class="nav-group-items">
+                <a href="{{ url_for('domains') }}" class="nav-link-item {{ 'active' if ep in ('domains', 'domain_logs', 'edit_vhost') else '' }}" title="Domains" data-label="domains ssl vhost virtual host">
+                    <i class="fas fa-globe text-primary"></i> <span class="nav-text">Domains</span>
+                </a>
+                <a href="{{ url_for('nextjs') }}" class="nav-link-item {{ 'active' if ep == 'nextjs' else '' }}" title="Next.js Apps" data-label="nextjs next.js node apps">
+                    <i class="fab fa-react text-info"></i> <span class="nav-text">Next.js Apps</span>
+                </a>
+                <a href="{{ url_for('docker_route') }}" class="nav-link-item {{ 'active' if ep == 'docker_route' else '' }}" title="Docker" data-label="docker containers compose">
+                    <i class="fab fa-docker text-primary"></i> <span class="nav-text">Docker</span>
+                </a>
+                <a href="{{ url_for('cicd_route') }}" class="nav-link-item {{ 'active' if ep == 'cicd_route' else '' }}" title="Git CI/CD" data-label="git cicd ci/cd deploy webhook">
+                    <i class="fab fa-git-alt text-danger"></i> <span class="nav-text">Git CI/CD</span>
+                </a>
+                <a href="{{ url_for('process_manager') }}" class="nav-link-item {{ 'active' if ep == 'process_manager' else '' }}" title="Process Manager" data-label="process manager pm2 node">
+                    <i class="fas fa-tasks text-warning"></i> <span class="nav-text">Process Manager</span>
+                </a>
+                <a href="{{ url_for('wordpress') }}" class="nav-link-item {{ 'active' if ep == 'wordpress' else '' }}" title="WordPress" data-label="wordpress wp install">
+                    <i class="fab fa-wordpress text-info"></i> <span class="nav-text">WordPress</span>
+                </a>
+            </div>
+        </div>
+
+        {% set grp_db_active = ep in ('databases', 'mongodb_route', 'redis_route') %}
+        <div class="nav-group {% if grp_db_active %}open has-active{% endif %}" data-group="databases">
+            <button type="button" class="nav-group-toggle" onclick="toggleNavGroup(this)">
+                <span class="nav-group-label"><span class="nav-group-active-dot"></span>Databases</span>
+                <span class="nav-group-meta"><span class="nav-group-count">3</span><i class="fas fa-chevron-right nav-group-chevron"></i></span>
+            </button>
+            <div class="nav-group-items">
+                <a href="{{ url_for('databases') }}" class="nav-link-item {{ 'active' if ep == 'databases' else '' }}" title="Databases" data-label="databases mysql mariadb phpmyadmin">
+                    <i class="fas fa-database text-primary"></i> <span class="nav-text">Databases</span>
+                </a>
+                <a href="{{ url_for('mongodb_route') }}" class="nav-link-item {{ 'active' if ep == 'mongodb_route' else '' }}" title="MongoDB" data-label="mongodb mongo nosql">
+                    <i class="fas fa-leaf text-success"></i> <span class="nav-text">MongoDB</span>
+                </a>
+                <a href="{{ url_for('redis_route') }}" class="nav-link-item {{ 'active' if ep == 'redis_route' else '' }}" title="Redis" data-label="redis cache memory">
+                    <i class="fas fa-layer-group text-danger"></i> <span class="nav-text">Redis</span>
+                </a>
+            </div>
+        </div>
+
+        {% set grp_files_active = ep in ('filemanager_route', 'ftp', 'backups', 'cron') %}
+        <div class="nav-group {% if grp_files_active %}open has-active{% endif %}" data-group="files">
+            <button type="button" class="nav-group-toggle" onclick="toggleNavGroup(this)">
+                <span class="nav-group-label"><span class="nav-group-active-dot"></span>Files &amp; Backups</span>
+                <span class="nav-group-meta"><span class="nav-group-count">4</span><i class="fas fa-chevron-right nav-group-chevron"></i></span>
+            </button>
+            <div class="nav-group-items">
+                <a href="{{ url_for('filemanager_route') }}" class="nav-link-item {{ 'active' if ep == 'filemanager_route' else '' }}" title="File Manager" data-label="file manager upload edit files copy move">
+                    <i class="fas fa-folder-tree text-warning"></i> <span class="nav-text">File Manager</span>
+                </a>
+                <a href="{{ url_for('ftp') }}" class="nav-link-item {{ 'active' if ep == 'ftp' else '' }}" title="FTP" data-label="ftp sftp accounts pureftpd">
+                    <i class="fas fa-folder-open text-info"></i> <span class="nav-text">FTP</span>
+                </a>
+                <a href="{{ url_for('backups') }}" class="nav-link-item {{ 'active' if ep == 'backups' else '' }}" title="Backups" data-label="backups restore s3 ftp spaces">
+                    <i class="fas fa-cloud-upload-alt text-primary"></i> <span class="nav-text">Backups</span>
+                </a>
+                <a href="{{ url_for('cron') }}" class="nav-link-item {{ 'active' if ep == 'cron' else '' }}" title="Cron Jobs" data-label="cron jobs schedule autossl">
+                    <i class="fas fa-clock text-secondary"></i> <span class="nav-text">Cron Jobs</span>
+                </a>
+            </div>
+        </div>
+
+        {% set grp_sys_active = ep in ('firewall', 'modsecurity', 'server_updates', 'cluster', 'cluster_s3_browser', 'migration', 'terminal', 'settings', 'edit_config') %}
+        <div class="nav-group {% if grp_sys_active %}open has-active{% endif %}" data-group="system">
+            <button type="button" class="nav-group-toggle" onclick="toggleNavGroup(this)">
+                <span class="nav-group-label"><span class="nav-group-active-dot"></span>System &amp; Security</span>
+                <span class="nav-group-meta"><span class="nav-group-count">7</span><i class="fas fa-chevron-right nav-group-chevron"></i></span>
+            </button>
+            <div class="nav-group-items">
+                <a href="{{ url_for('firewall') }}" class="nav-link-item {{ 'active' if ep == 'firewall' else '' }}" title="Firewall" data-label="firewall csf iptables ports">
+                    <i class="fas fa-shield-alt text-success"></i> <span class="nav-text">Firewall</span>
+                </a>
+                <a href="{{ url_for('modsecurity') }}" class="nav-link-item {{ 'active' if ep == 'modsecurity' else '' }}" title="ModSecurity" data-label="modsecurity waf owasp">
+                    <i class="fas fa-user-shield text-info"></i> <span class="nav-text">ModSecurity</span>
+                </a>
+                <a href="{{ url_for('server_updates') }}" class="nav-link-item {{ 'active' if ep == 'server_updates' else '' }}" title="OS Updates" data-label="os updates apt upgrade reboot">
+                    <i class="fas fa-box-open text-warning"></i> <span class="nav-text">OS Updates</span>
+                </a>
+                <a href="{{ url_for('cluster') }}" class="nav-link-item {{ 'active' if ep in ('cluster', 'cluster_s3_browser') else '' }}" title="Cluster Nodes" data-label="multi server cluster fleet nodes ssh s3 buckets">
+                    <i class="fas fa-network-wired text-primary"></i> <span class="nav-text">Cluster Nodes</span>
+                </a>
+                <a href="{{ url_for('migration') }}" class="nav-link-item {{ 'active' if ep == 'migration' else '' }}" title="Server Migration" data-label="server migration transfer ssh bundle">
+                    <i class="fas fa-exchange-alt text-info"></i> <span class="nav-text">Server Migration</span>
+                </a>
+                <a href="{{ url_for('terminal') }}" class="nav-link-item {{ 'active' if ep == 'terminal' else '' }}" title="Terminal" data-label="terminal ssh console shell">
+                    <i class="fas fa-terminal"></i> <span class="nav-text">Terminal</span>
+                </a>
+                <a href="{{ url_for('settings') }}" class="nav-link-item {{ 'active' if ep in ('settings', 'edit_config') else '' }}" title="Settings" data-label="settings config updater hostname ssl logs">
+                    <i class="fas fa-cogs"></i> <span class="nav-text">Settings</span>
+                </a>
+            </div>
+        </div>
+
+        {% set grp_acct_active = ep == 'account_password' %}
+        <div class="nav-group open {% if grp_acct_active %}has-active{% endif %}" data-group="account">
+            <button type="button" class="nav-group-toggle" onclick="toggleNavGroup(this)">
+                <span class="nav-group-label"><span class="nav-group-active-dot"></span>Account</span>
+                <span class="nav-group-meta"><span class="nav-group-count">2</span><i class="fas fa-chevron-right nav-group-chevron"></i></span>
+            </button>
+            <div class="nav-group-items">
+                <a href="{{ url_for('account_password') }}" class="nav-link-item {{ 'active' if ep == 'account_password' else '' }}" title="Change Password" data-label="change password account">
+                    <i class="fas fa-key text-warning"></i> <span class="nav-text">Change Password</span>
+                </a>
+                <a href="{{ url_for('logout') }}" class="nav-link-item" title="Logout" data-label="logout sign out">
+                    <i class="fas fa-sign-out-alt text-danger"></i> <span class="nav-text">Logout</span>
+                </a>
+            </div>
+        </div>
+
+        <div id="sidebarSearchEmpty" class="sidebar-search-empty">
+            <i class="fas fa-search mb-1 d-block opacity-50"></i>
+            No matching menu items
+        </div>
+    </nav>
 
     <div class="main-content">
         <div class="header">
-            <h4 class="m-0">{% block header_title %}Dashboard{% endblock %}</h4>
-            <div class="small text-muted">User: <strong>{{ session['username'] }}</strong></div>
+            <div class="d-flex align-items-center gap-3">
+                <button type="button" class="btn btn-sm btn-outline-secondary" onclick="toggleSidebar()" id="sidebarToggleBtn" aria-label="Toggle Menu" title="Toggle Sidebar Menu">
+                    <i class="fas fa-bars"></i>
+                </button>
+                <h4 class="m-0">{% block header_title %}Dashboard{% endblock %}</h4>
+            </div>
+            <div class="d-flex align-items-center gap-2 flex-wrap">
+                <span class="user-chip">
+                    <span class="user-avatar">{{ (session.get('username') or 'U')[0]|upper }}</span>
+                    <span><strong>{{ session.get('username') }}</strong></span>
+                </span>
+                <button type="button" class="btn btn-sm btn-outline-secondary" onclick="toggleThemeMode()" id="themeToggleBtn" title="Toggle Dark / Light Mode" aria-label="Toggle Dark Mode">
+                    <i class="fas fa-moon" id="themeToggleIcon"></i>
+                </button>
+                <button type="button" class="btn btn-sm btn-outline-primary" data-bs-toggle="modal" data-bs-target="#selfChangePasswordModal" title="Change Password">
+                    <i class="fas fa-key me-1"></i>Password
+                </button>
+                <a href="{{ url_for('logout') }}" class="btn btn-sm btn-outline-danger" title="Logout">
+                    <i class="fas fa-sign-out-alt me-sm-1"></i><span class="d-none d-sm-inline">Logout</span>
+                </a>
+            </div>
         </div>
 
         {% with messages = get_flashed_messages(with_categories=true) %}
@@ -137,8 +852,457 @@
             &copy; 2026 <a href="https://github.com/tysonchamp/Lite-cPanel" target="_blank" class="text-decoration-none text-secondary fw-bold">Lite cPanel</a>
         </footer>
     </div>
+
+    <!-- Self-Service Change Password Modal -->
+    <div class="modal fade" id="selfChangePasswordModal" tabindex="-1" aria-labelledby="selfChangePasswordLabel" aria-hidden="true">
+        <div class="modal-dialog">
+            <div class="modal-content">
+                <form method="POST" action="{{ url_for('change_own_password') }}" id="selfChangePasswordForm" onsubmit="return validateSelfPasswordForm()">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <input type="hidden" name="next" value="{{ request.path }}">
+                    <div class="modal-header">
+                        <h5 class="modal-title" id="selfChangePasswordLabel">
+                            <i class="fas fa-key me-2 text-primary"></i>Change Password ({{ session['username'] }})
+                        </h5>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                    </div>
+                    <div class="modal-body">
+                        <div id="selfPwMismatchAlert" class="alert alert-danger py-2 small d-none">
+                            New password and confirmation do not match.
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label fw-semibold small text-muted">Current Password</label>
+                            <div class="input-group">
+                                <input type="password" class="form-control" name="current_password" id="selfCurrentPassword" required autocomplete="current-password">
+                                <button class="btn btn-outline-secondary pw-toggle-btn" type="button" onclick="togglePasswordVisibility(this)" title="Show / Hide Password">
+                                    <i class="fas fa-eye"></i>
+                                </button>
+                            </div>
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label fw-semibold small text-muted">New Password</label>
+                            <div class="input-group">
+                                <input type="password" class="form-control" name="new_password" id="selfNewPassword" required minlength="6" autocomplete="new-password" placeholder="Minimum 6 characters">
+                                <button class="btn btn-outline-secondary pw-toggle-btn" type="button" onclick="togglePasswordVisibility(this)" title="Show / Hide Password">
+                                    <i class="fas fa-eye"></i>
+                                </button>
+                                <button class="btn btn-outline-secondary" type="button" onclick="copyPasswordField(this)" title="Copy Password">
+                                    <i class="fas fa-copy"></i>
+                                </button>
+                                <button class="btn btn-outline-primary" type="button" onclick="fillGeneratedPassword(this)" title="Generate Strong Password">
+                                    <i class="fas fa-random me-1"></i>Generate
+                                </button>
+                            </div>
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label fw-semibold small text-muted">Confirm New Password</label>
+                            <div class="input-group">
+                                <input type="password" class="form-control" name="confirm_password" id="selfConfirmPassword" required minlength="6" autocomplete="new-password">
+                                <button class="btn btn-outline-secondary pw-toggle-btn" type="button" onclick="togglePasswordVisibility(this)" title="Show / Hide Password">
+                                    <i class="fas fa-eye"></i>
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                        <button type="submit" class="btn btn-primary">Update Password</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <!-- Global Server Reboot Confirmation Modal -->
+    <div class="modal fade" id="globalRebootModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-content">
+                <div class="modal-header bg-danger-subtle">
+                    <h5 class="modal-title text-danger"><i class="fas fa-power-off me-2"></i>Confirm Server Reboot</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body">
+                    <p class="mb-2 small">
+                        This will immediately restart the server. All hosted websites, databases, SSH sessions, and Lite cPanel will be briefly unavailable while the server reboots.
+                    </p>
+                    <div class="mb-2">
+                        <label for="globalRebootConfirmInput" class="form-label small fw-semibold">Type <code>REBOOT</code> to confirm:</label>
+                        <input type="text" class="form-control font-monospace" id="globalRebootConfirmInput" placeholder="REBOOT" autocomplete="off" oninput="onGlobalRebootConfirmInput()">
+                    </div>
+                    <div id="globalRebootAlert" class="alert d-none mt-2 mb-0 py-2 small"></div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                    <button type="button" class="btn btn-danger" id="btnGlobalConfirmReboot" disabled onclick="executeGlobalReboot()">
+                        <i class="fas fa-power-off me-1"></i> Reboot Server Now
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
     
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+    <script>
+    function generateStrongPassword(length = 16) {
+        const lower = 'abcdefghijkmnopqrstuvwxyz';
+        const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+        const digits = '0123456789';
+        const symbols = '!@#$%^&*_-+=';
+        const all = lower + upper + digits + symbols;
+
+        function secureRandomIndex(max) {
+            if (window.crypto && window.crypto.getRandomValues) {
+                const arr = new Uint32Array(1);
+                const limit = Math.floor(0x100000000 / max) * max;
+                let rand;
+                do {
+                    window.crypto.getRandomValues(arr);
+                    rand = arr[0];
+                } while (rand >= limit);
+                return rand % max;
+            }
+            return Math.floor(Math.random() * max);
+        }
+
+        const chars = [
+            lower.charAt(secureRandomIndex(lower.length)),
+            upper.charAt(secureRandomIndex(upper.length)),
+            digits.charAt(secureRandomIndex(digits.length)),
+            symbols.charAt(secureRandomIndex(symbols.length)),
+        ];
+        for (let i = chars.length; i < length; i++) {
+            chars.push(all.charAt(secureRandomIndex(all.length)));
+        }
+        for (let i = chars.length - 1; i > 0; i--) {
+            const j = secureRandomIndex(i + 1);
+            const tmp = chars[i];
+            chars[i] = chars[j];
+            chars[j] = tmp;
+        }
+        return chars.join('');
+    }
+
+    function setPasswordInputVisibility(input, visible) {
+        if (!input) return;
+        input.type = visible ? 'text' : 'password';
+        const group = input.closest('.input-group');
+        if (!group) return;
+        const toggleBtn = group.querySelector('.pw-toggle-btn i');
+        if (toggleBtn) {
+            toggleBtn.classList.toggle('fa-eye', !visible);
+            toggleBtn.classList.toggle('fa-eye-slash', visible);
+        }
+    }
+
+    function togglePasswordVisibility(btn) {
+        const group = btn.closest('.input-group');
+        const input = group ? group.querySelector('input') : null;
+        if (!input) return;
+        setPasswordInputVisibility(input, input.type === 'password');
+    }
+
+    function copyPasswordField(btn) {
+        const group = btn.closest('.input-group');
+        const input = group ? group.querySelector('input') : null;
+        if (!input || !input.value) return;
+
+        const showCopied = () => {
+            const icon = btn.querySelector('i');
+            if (!icon) return;
+            const prevClass = icon.className;
+            icon.className = 'fas fa-check text-success';
+            setTimeout(() => { icon.className = prevClass; }, 1500);
+        };
+
+        if (navigator.clipboard && window.isSecureContext) {
+            navigator.clipboard.writeText(input.value).then(showCopied).catch(() => {});
+            return;
+        }
+
+        const ta = document.createElement('textarea');
+        ta.value = input.value;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.focus();
+        ta.select();
+        try {
+            if (document.execCommand('copy')) showCopied();
+        } finally {
+            document.body.removeChild(ta);
+        }
+    }
+
+    function fillGeneratedPassword(btn, length = 16) {
+        const group = btn.closest('.input-group');
+        const input = group ? group.querySelector('input') : null;
+        if (!input) return;
+        input.value = generateStrongPassword(length);
+        setPasswordInputVisibility(input, true);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+
+    function validateSelfPasswordForm() {
+        const newPw = document.getElementById('selfNewPassword').value;
+        const confirmPw = document.getElementById('selfConfirmPassword').value;
+        const alertEl = document.getElementById('selfPwMismatchAlert');
+        if (newPw !== confirmPw) {
+            alertEl.classList.remove('d-none');
+            return false;
+        }
+        alertEl.classList.add('d-none');
+        return true;
+    }
+
+    const selfPwModal = document.getElementById('selfChangePasswordModal');
+    if (selfPwModal) {
+        selfPwModal.addEventListener('show.bs.modal', function () {
+            document.getElementById('selfChangePasswordForm').reset();
+            document.getElementById('selfPwMismatchAlert').classList.add('d-none');
+            setPasswordInputVisibility(document.getElementById('selfCurrentPassword'), false);
+            setPasswordInputVisibility(document.getElementById('selfNewPassword'), false);
+            setPasswordInputVisibility(document.getElementById('selfConfirmPassword'), false);
+        });
+    }
+
+    function syncThemeIcon() {
+        const icon = document.getElementById('themeToggleIcon');
+        if (!icon) return;
+        const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+        icon.className = isDark ? 'fas fa-sun text-warning' : 'fas fa-moon';
+    }
+
+    function toggleThemeMode() {
+        const cur = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
+        const next = cur === 'dark' ? 'light' : 'dark';
+        document.documentElement.setAttribute('data-theme', next);
+        document.documentElement.setAttribute('data-bs-theme', next);
+        try { localStorage.setItem('litecpanel.theme', next); } catch (e) { }
+        syncThemeIcon();
+    }
+
+    const SIDEBAR_GROUPS_KEY = 'litecpanel.navOpenGroups';
+    const SIDEBAR_COLLAPSED_KEY = 'litecpanel.sidebarCollapsed';
+
+    function toggleMobileSidebar(forceState) {
+        const sb = document.getElementById('mainSidebar');
+        const bd = document.getElementById('sidebarBackdrop');
+        if (!sb || !bd) return;
+        const open = typeof forceState === 'boolean' ? forceState : !sb.classList.contains('open');
+        sb.classList.toggle('open', open);
+        bd.classList.toggle('show', open);
+    }
+
+    function toggleSidebar() {
+        if (window.innerWidth < 992) {
+            toggleMobileSidebar();
+            return;
+        }
+        const collapsed = document.body.classList.toggle('sidebar-collapsed');
+        try {
+            localStorage.setItem(SIDEBAR_COLLAPSED_KEY, collapsed ? '1' : '0');
+        } catch (e) { }
+    }
+
+    function expandSidebarAndSearch() {
+        if (window.innerWidth >= 992) {
+            document.body.classList.remove('sidebar-collapsed');
+            try { localStorage.setItem(SIDEBAR_COLLAPSED_KEY, '0'); } catch (e) { }
+        } else {
+            toggleMobileSidebar(true);
+        }
+        setTimeout(() => {
+            const inp = document.getElementById('sidebarSearch');
+            if (inp) inp.focus();
+        }, 80);
+    }
+
+    function saveOpenNavGroups() {
+        try {
+            const openIds = Array.from(document.querySelectorAll('#mainSidebar .nav-group.open'))
+                .map(el => el.dataset.group)
+                .filter(Boolean);
+            localStorage.setItem(SIDEBAR_GROUPS_KEY, JSON.stringify(openIds));
+        } catch (e) { }
+    }
+
+    function restoreOpenNavGroups() {
+        try {
+            const raw = localStorage.getItem(SIDEBAR_GROUPS_KEY);
+            if (!raw) return;
+            const openSet = new Set(JSON.parse(raw));
+            document.querySelectorAll('#mainSidebar .nav-group').forEach(grp => {
+                if (grp.classList.contains('has-active') || openSet.has(grp.dataset.group)) {
+                    grp.classList.add('open');
+                } else {
+                    grp.classList.remove('open');
+                }
+            });
+        } catch (e) { }
+    }
+
+    function toggleNavGroup(btn) {
+        const grp = btn.closest('.nav-group');
+        if (!grp) return;
+        grp.classList.toggle('open');
+        const q = (document.getElementById('sidebarSearch')?.value || '').trim();
+        if (!q) saveOpenNavGroups();
+    }
+
+    function setAllNavGroups(open) {
+        document.querySelectorAll('#mainSidebar .nav-group').forEach(grp => {
+            grp.classList.toggle('open', !!open);
+        });
+        saveOpenNavGroups();
+    }
+
+    function clearSidebarSearch() {
+        const inp = document.getElementById('sidebarSearch');
+        if (!inp) return;
+        inp.value = '';
+        filterSidebarMenu('');
+        inp.focus();
+    }
+
+    function filterSidebarMenu(rawQuery) {
+        const q = String(rawQuery || '').trim().toLowerCase();
+        const clearBtn = document.getElementById('sidebarSearchClear');
+        const emptyEl = document.getElementById('sidebarSearchEmpty');
+        if (clearBtn) clearBtn.style.display = q ? 'inline-block' : 'none';
+
+        let totalMatches = 0;
+        document.querySelectorAll('#mainSidebar .nav-group').forEach(grp => {
+            const grpLabel = (grp.querySelector('.nav-group-label')?.textContent || '').trim().toLowerCase();
+            const links = grp.querySelectorAll('.nav-link-item');
+            let groupMatches = 0;
+
+            links.forEach(link => {
+                const hay = (
+                    (link.textContent || '') + ' ' +
+                    (link.dataset.label || '') + ' ' +
+                    grpLabel
+                ).toLowerCase();
+                const hit = !q || hay.includes(q);
+                link.style.display = hit ? '' : 'none';
+                if (hit) groupMatches++;
+            });
+
+            if (q) {
+                grp.style.display = groupMatches > 0 ? '' : 'none';
+                if (groupMatches > 0) grp.classList.add('open');
+            } else {
+                grp.style.display = '';
+            }
+            totalMatches += groupMatches;
+        });
+
+        if (!q) restoreOpenNavGroups();
+        if (emptyEl) emptyEl.style.display = (q && totalMatches === 0) ? 'block' : 'none';
+    }
+
+    (function initSidebarState() {
+        try {
+            if (window.innerWidth >= 992 && localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === '1') {
+                document.body.classList.add('sidebar-collapsed');
+            }
+        } catch (e) { }
+        restoreOpenNavGroups();
+        syncThemeIcon();
+
+        document.addEventListener('keydown', function (e) {
+            const tag = (e.target && e.target.tagName || '').toLowerCase();
+            const inInput = tag === 'input' || tag === 'textarea' || tag === 'select' || (e.target && e.target.isContentEditable);
+            if (e.key === '/' && !inInput && !e.ctrlKey && !e.metaKey && !e.altKey) {
+                e.preventDefault();
+                expandSidebarAndSearch();
+            } else if (e.key === 'Escape' && e.target && e.target.id === 'sidebarSearch') {
+                clearSidebarSearch();
+                e.target.blur();
+            }
+        });
+    })();
+
+    let globalRebootModalInstance = null;
+    function openGlobalRebootModal() {
+        const inp = document.getElementById('globalRebootConfirmInput');
+        const btn = document.getElementById('btnGlobalConfirmReboot');
+        const alertEl = document.getElementById('globalRebootAlert');
+        if (inp) inp.value = '';
+        if (btn) {
+            btn.disabled = true;
+            btn.innerHTML = '<i class="fas fa-power-off me-1"></i> Reboot Server Now';
+        }
+        if (alertEl) {
+            alertEl.className = 'alert d-none mt-2 mb-0 py-2 small';
+            alertEl.textContent = '';
+        }
+        if (!globalRebootModalInstance) {
+            globalRebootModalInstance = new bootstrap.Modal(document.getElementById('globalRebootModal'));
+        }
+        globalRebootModalInstance.show();
+    }
+
+    function onGlobalRebootConfirmInput() {
+        const inp = document.getElementById('globalRebootConfirmInput');
+        const btn = document.getElementById('btnGlobalConfirmReboot');
+        if (btn && inp) btn.disabled = inp.value.trim().toUpperCase() !== 'REBOOT';
+    }
+
+    async function executeGlobalReboot() {
+        const inp = document.getElementById('globalRebootConfirmInput');
+        const btn = document.getElementById('btnGlobalConfirmReboot');
+        const alertEl = document.getElementById('globalRebootAlert');
+        if (!inp || inp.value.trim().toUpperCase() !== 'REBOOT') return;
+
+        btn.disabled = true;
+        btn.innerHTML = '<i class="fas fa-spinner fa-spin me-1"></i> Scheduling Reboot...';
+        alertEl.className = 'alert d-none mt-2 mb-0 py-2 small';
+
+        try {
+            const res = await fetch({{ url_for('server_updates_reboot') | tojson }}, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-CSRFToken': {{ csrf_token() | tojson }},
+                },
+                body: JSON.stringify({ confirm: 'REBOOT' }),
+            });
+            const data = await res.json();
+            if (!res.ok || !data.success) {
+                alertEl.className = 'alert alert-danger mt-2 mb-0 py-2 small';
+                alertEl.textContent = data.message || 'Failed to schedule server reboot.';
+                btn.disabled = false;
+                btn.innerHTML = '<i class="fas fa-power-off me-1"></i> Reboot Server Now';
+                return;
+            }
+            alertEl.className = 'alert alert-warning mt-2 mb-0 py-2 small';
+            alertEl.innerHTML = '<i class="fas fa-sync fa-spin me-1"></i> Server is rebooting now. Waiting for it to come back online...';
+            btn.innerHTML = '<i class="fas fa-spinner fa-spin me-1"></i> Rebooting...';
+            setTimeout(pollGlobalRebootStatus, 15000);
+        } catch (err) {
+            alertEl.className = 'alert alert-danger mt-2 mb-0 py-2 small';
+            alertEl.textContent = 'Request failed: ' + err.message;
+            btn.disabled = false;
+            btn.innerHTML = '<i class="fas fa-power-off me-1"></i> Reboot Server Now';
+        }
+    }
+
+    async function pollGlobalRebootStatus() {
+        const alertEl = document.getElementById('globalRebootAlert');
+        try {
+            const res = await fetch({{ url_for('server_updates_status') | tojson }}, { cache: 'no-store' });
+            if (res.ok) {
+                if (alertEl) {
+                    alertEl.className = 'alert alert-success mt-2 mb-0 py-2 small';
+                    alertEl.innerHTML = '<i class="fas fa-check-circle me-1"></i> Server is back online! Reloading...';
+                }
+                setTimeout(() => window.location.reload(), 1200);
+                return;
+            }
+        } catch (e) { }
+        setTimeout(pollGlobalRebootStatus, 5000);
+    }
+    </script>
     {% block extra_scripts %}{% endblock %}
 </body>
 </html>

@@ -41,8 +41,10 @@ It bundles a full automated LAMP/LEMP stack installer alongside a browser-based 
 
 ### 🖥️ Dashboard
 - Real-time **CPU, RAM, and Disk** usage meters
+- **Cluster Overview** — instant multi-server fleet summary (online/offline nodes, websites, databases, pending OS updates, and S3 buckets) with non-blocking refresh and quick links to remote panels & S3 file browser
 - **Live Process View** — auto-refreshing top-10 process table with CPU/Memory percentages and 1/5/15-min load averages
 - **System Services Monitor** — live status badges (Active / Inactive / Failed / Uninstalled) for Apache, Nginx, PHP-FPM, MySQL, MongoDB, Mongo Express, CSF Firewall, ModSecurity, and Lite cPanel itself
+- **OS Updates Status** — quick badge for available/security APT packages and reboot-required alerts with one-click navigation to Manage Updates or Reboot Server
 - One-click **Restart** button for each service directly from the dashboard
 
 ### 🌐 Domain Manager
@@ -82,9 +84,9 @@ It bundles a full automated LAMP/LEMP stack installer alongside a browser-based 
 ### 📂 File Manager
 - Browse the full server filesystem from the browser with breadcrumb navigation
 - Upload files (multiple at once) and download any file
-- Create folders, rename and delete files/folders
-- Edit text files, configs, and code directly in-browser with a full-height editor
-- **Compress** — select multiple files/folders and archive them as `.zip`, `.tar.gz`, `.tar.bz2`, or `.tar.xz`
+- Create folders, rename, **copy**, **move**, and single/bulk delete files, folders, and symlinks
+- Edit text files, configs, and code directly in-browser with non-binary text detection and a full-height editor
+- **Compress** — select multiple files/folders and archive them as `.zip`, `.tar.gz`, `.tar.bz2`, or `.tar.xz` (with built-in Python `zipfile` fallback if `zip` CLI is missing)
 - **Extract** — decompress any archive (`.zip`, `.tar.gz`, `.tar.bz2`, `.tar.xz`, `.tar`, `.gz`, `.bz2`, `.xz`) in one click
 - Path traversal and forbidden directory protection (`/proc`, `/sys`, `/dev`, etc.)
 
@@ -164,11 +166,36 @@ It bundles a full automated LAMP/LEMP stack installer alongside a browser-based 
 - **1-Click Let's Encrypt auto-renewal setup**
 - Safely parses and preserves existing cron comments and advanced macros
 
-### 💾 Backup Manager
-- Automate scheduled backups via cron or trigger manual backups instantly
-- Generates precise, individual database dumps and domain-specific archives
-- **Local Storage:** Keep backups locally with automated retention rules to save disk space
-- **Remote Storage:** Upload backups securely to external FTP servers or S3-compatible object storage (e.g., DigitalOcean Spaces, AWS S3)
+### 💾 Backup & Restore Manager
+- **Separate Backup Scope Toggles** — independently enable or disable **MySQL / MariaDB database backups** and **Website files (`/var/www`) backups**
+- **Predefined Schedule Presets** — safe dropdown intervals (hourly, 2h/3h/6h/12h, daily, weekly, monthly, or disabled) or trigger manual backups instantly
+- **Persistent Config Storage** — stores settings outside the Git repo (`/var/lib/lite-cpanel/backup_config.json`) so panel updates never reset backup settings
+- **Local & Remote Storage** — save locally with retention rules, or upload to **FTP / FTPS / SFTP** and **S3-compatible storage** (DigitalOcean Spaces, AWS S3, etc.) with custom remote path prefix and S3 retention cleanup
+- **4-Tab Restore & Log Viewer** — restore databases and `/var/www` domain folders in the background from **Local**, **FTP/SFTP**, **S3**, or **uploaded archives** (`.sql`, `.sql.gz`, `.tar.gz`), with live status polling and an in-panel backup/restore log modal
+
+### 🌐 Multi-Server / Cluster Management
+- Monitor and manage multiple `Lite-cPanel` servers over SSH from one control plane with Fernet-encrypted SSH passwords/keys (or shared Ed25519 key)
+- Live remote telemetry: OS, uptime, load average, RAM/disk bars, services, website/database counts, and live **APT update & reboot-required** status
+- **Remote APT Updates** modal to run `apt update`, view upgradable/security packages, and install all updates remotely
+- **Edit Node Details** (switch IP to hostname, update ports, tags, and auth while preserving existing encrypted secrets) and **Reboot Server** actions
+- Automatic **HTTPS** remote panel links for hostnames and **HTTP** links for IPv4/IPv6 addresses
+
+### ☁️ Object Storage / S3 Buckets & File Manager
+- Connect multiple **AWS S3**, **DigitalOcean Spaces**, **Cloudflare R2**, **Wasabi**, **Backblaze B2**, **MinIO**, or custom S3-compatible profiles with Fernet-encrypted credentials in Cluster Manager
+- Full in-panel **S3 File Manager** (`/cluster/s3/<storage_id>`) with bucket switching/creation, breadcrumb navigation, search, pagination, multi-file upload, folder creation, inline text editor, streamed downloads, time-limited **Presigned URLs**, rename/move/copy, `private`/`public-read` ACL switching, bulk & recursive folder deletion, and safe `/var/www` / `/backup` server sync
+
+### 🚚 Server-to-Server Migration Tool
+- **Direct SSH Transfer** (`rsync` with `tar`-over-SSH fallback) and portable `.tar.gz` **Migration Bundle** export & import with manifest preview
+- Transfers websites (`/var/www/<domain>` with optional `node_modules`/`.next/cache` exclusion), Nginx/Apache vhosts (with IP rewriting and automatic PHP-FPM socket remapping), Let's Encrypt SSL certificates, MySQL databases & users/grants, MongoDB databases, Pure-FTPd accounts, root cron jobs, Git CI/CD repos & deploy keys, CSF Firewall lists, and backup config
+- Safe `skip`/`overwrite` conflict handling, path traversal validation, and automatic `nginx -t` / `apache2ctl configtest` verification before reload
+
+### 📦 OS Updates, Reboot & Password Management
+- In-panel **APT Updates** manager with live streaming `apt update` and `apt upgrade` (all, security, or selected packages), package classification, automatic PHP-FPM reload after PHP upgrades, and scheduled auto-updates with notifications
+- **Reboot-required** detection with confirmation-gated server reboot modal
+- Change Linux system user passwords from the header modal or dedicated `/account/password` page with current-password verification
+
+### 🎨 Modern UI & Dark/Light Mode
+- Collapsible grouped sidebar navigation with quick menu search (`/`), explicit header **Logout** button, refreshed login page, and persistent **Light / Dark mode** toggle
 
 ### 🔄 Panel Updater
 - Built-in updater to seamlessly pull the latest features and bug fixes via Git directly from the UI
@@ -295,17 +322,24 @@ Lite-cPanel/
 │   └── app/
 │       ├── cpanel.py           # Flask application & routing
 │       ├── auth.py             # PAM authentication
-│       ├── backup_mgr.py       # Automated Backup Manager (Local, FTP, S3)
+│       ├── backup_mgr.py       # Automated Backup & Restore Manager (Local, FTP/FTPS/SFTP, S3)
+│       ├── cicd_mgr.py         # Git CI/CD webhooks, SSH deploy keys & build pipelines
+│       ├── cluster_mgr.py      # Multi-server Cluster Manager (SSH, APT, reboot, panel URLs)
 │       ├── cron_mgr.py         # Cron job scheduling
 │       ├── database_mgr.py     # MySQL management
 │       ├── docker_mgr.py       # Docker & Docker Compose container management
 │       ├── domains_mgr.py      # Virtual host management
-│       ├── filemanager_mgr.py  # File Manager (browse, edit, upload, compress, extract)
+│       ├── filemanager_mgr.py  # File Manager (browse, edit, copy/move, upload, compress, extract)
 │       ├── ftp_mgr.py          # Pure-FTPd user management
+│       ├── migration_mgr.py    # Server-to-Server Migration (SSH rsync & portable bundles)
 │       ├── modsec_mgr.py       # ModSecurity management & installer
 │       ├── mongodb_mgr.py      # MongoDB & Mongo Express management
 │       ├── nextjs_mgr.py       # Next.js Apps Manager (PM2 + proxy)
+│       ├── os_updates_mgr.py   # OS APT updates, reboot detection & auto-update scheduler
+│       ├── redis_mgr.py        # Redis & Redis Commander management
 │       ├── run_backup.py       # Automated backup execution script
+│       ├── run_os_autoupdate.py # Scheduled OS auto-update runner
+│       ├── s3_mgr.py           # S3 / Spaces / R2 / MinIO bucket & object manager
 │       ├── security_mgr.py     # CSF Firewall management
 │       ├── settings_mgr.py     # Config editor & log viewer
 │       ├── terminal_mgr.py     # Web-based root terminal via WebSockets
@@ -315,22 +349,29 @@ Lite-cPanel/
 │       │   ├── logo.png        # Lite cPanel logo
 │       │   └── favicon.png     # Browser favicon
 │       └── templates/          # Jinja2 HTML templates
-│           ├── dashboard.html
-│           ├── domains.html
-│           ├── databases.html
-│           ├── mongodb.html
-│           ├── filemanager.html
-│           ├── ftp.html
-│           ├── firewall.html
-│           ├── modsecurity.html
-│           ├── wordpress.html
-│           ├── nextjs.html
-│           ├── docker.html
-│           ├── terminal.html
-│           ├── cron.html
+│           ├── account_password.html
 │           ├── backups.html
+│           ├── base.html
+│           ├── cicd.html
+│           ├── cluster.html
+│           ├── cluster_s3.html
+│           ├── cron.html
+│           ├── dashboard.html
+│           ├── databases.html
+│           ├── docker.html
+│           ├── domains.html
+│           ├── filemanager.html
+│           ├── firewall.html
+│           ├── ftp.html
+│           ├── login.html
+│           ├── migration.html
+│           ├── modsecurity.html
+│           ├── mongodb.html
+│           ├── nextjs.html
+│           ├── server_updates.html
 │           ├── settings.html
-│           └── login.html
+│           ├── terminal.html
+│           └── wordpress.html
 ├── screenshot.png
 └── README.md
 ```

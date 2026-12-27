@@ -1,0 +1,657 @@
+{% extends 'base.html' %}
+{% block title %}S3 File Manager - {{ storage.name }}{% endblock %}
+{% block header_title %}S3 Object File Manager{% endblock %}
+
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+  <div>
+    <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
+      <h5 class="fw-bold mb-0"><i class="fas fa-cloud me-2 text-info"></i>{{ storage.name }}</h5>
+      <span class="badge bg-info-subtle text-info border">{{ storage.provider_label }}</span>
+      {% if storage.endpoint_url %}
+      <code class="small text-muted">{{ storage.endpoint_url }}</code>
+      {% endif %}
+    </div>
+    <p class="small text-muted mb-0">Upload, browse, edit text files, generate presigned links, change ACLs, and sync server files directly with this S3 bucket.</p>
+  </div>
+  <div class="d-flex flex-wrap gap-2">
+    <a href="{{ url_for('cluster') }}" class="btn btn-sm btn-outline-secondary">
+      <i class="fas fa-arrow-left me-1"></i> Back to Cluster
+    </a>
+    <button type="button" class="btn btn-sm btn-outline-primary" data-bs-toggle="modal" data-bs-target="#newBucketModal">
+      <i class="fas fa-database me-1"></i> New Bucket
+    </button>
+    <button type="button" class="btn btn-sm btn-outline-info" data-bs-toggle="modal" data-bs-target="#serverSyncModal">
+      <i class="fas fa-exchange-alt me-1"></i> Server Sync
+    </button>
+    <button type="button" class="btn btn-sm btn-outline-secondary" onclick="openNewFolderModal()">
+      <i class="fas fa-folder-plus me-1"></i> New Folder
+    </button>
+    <button type="button" class="btn btn-sm btn-outline-success" onclick="openNewTextFileModal()">
+      <i class="fas fa-file-code me-1"></i> New File
+    </button>
+    <button type="button" class="btn btn-sm btn-primary" data-bs-toggle="modal" data-bs-target="#s3UploadModal">
+      <i class="fas fa-upload me-1"></i> Upload Files
+    </button>
+  </div>
+</div>
+
+<!-- Toolbar: Bucket Selector, Breadcrumbs, Search & Bulk Delete -->
+<div class="card mb-3">
+  <div class="card-body py-2">
+    <div class="row g-2 align-items-center">
+      <div class="col-md-3">
+        <div class="input-group input-group-sm">
+          <span class="input-group-text"><i class="fas fa-archive text-info"></i></span>
+          <select id="s3BucketSelect" class="form-select font-monospace" onchange="changeBucket(this.value)">
+            {% if initial_bucket %}
+            <option value="{{ initial_bucket }}" selected>{{ initial_bucket }}</option>
+            {% endif %}
+          </select>
+        </div>
+      </div>
+      <div class="col-md-5">
+        <nav aria-label="S3 Breadcrumb">
+          <ol class="breadcrumb mb-0 small" id="s3Breadcrumb"></ol>
+        </nav>
+      </div>
+      <div class="col-md-4 d-flex gap-2 justify-content-md-end">
+        <input type="text" id="s3SearchInput" class="form-control form-control-sm" placeholder="Filter current folder..." oninput="debouncedLoad()">
+        <button type="button" class="btn btn-sm btn-outline-primary" onclick="loadS3Objects()" title="Refresh">
+          <i class="fas fa-sync-alt"></i>
+        </button>
+        <button type="button" class="btn btn-sm btn-danger d-none text-nowrap" id="s3BulkDeleteBtn" onclick="bulkDeleteSelected()">
+          <i class="fas fa-trash me-1"></i> Delete (<span id="s3SelectedCount">0</span>)
+        </button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="s3ErrorAlert" class="alert alert-danger d-none small py-2"></div>
+<div id="s3SuccessToast" class="alert alert-success d-none small py-2"></div>
+
+<!-- Objects Table -->
+<div class="card">
+  <div class="card-body p-0">
+    <div class="table-responsive" style="overflow-y: visible;">
+      <table class="table table-hover align-middle mb-0 small">
+        <thead class="bg-light">
+          <tr>
+            <th style="width: 34px;" class="ps-3"><input type="checkbox" class="form-check-input" id="s3MasterCb" onchange="toggleSelectAll(this.checked)"></th>
+            <th>Name</th>
+            <th>Size</th>
+            <th>Last Modified</th>
+            <th>Storage Class</th>
+            <th class="text-end pe-3">Actions</th>
+          </tr>
+        </thead>
+        <tbody id="s3ObjectsBody">
+          <tr><td colspan="6" class="text-center py-4 text-muted">Loading S3 objects...</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+  <div class="card-footer d-flex justify-content-between align-items-center py-2 small text-muted">
+    <span id="s3FooterInfo">-</span>
+    <button type="button" class="btn btn-sm btn-outline-primary d-none" id="s3LoadMoreBtn" onclick="loadS3Objects(true)">
+      Load Next Page
+    </button>
+  </div>
+</div>
+
+<!-- Upload Files Modal -->
+<div class="modal fade" id="s3UploadModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content">
+      <form id="s3UploadForm" onsubmit="submitUpload(event)">
+        <div class="modal-header">
+          <h5 class="modal-title"><i class="fas fa-upload me-2 text-primary"></i>Upload Files to S3</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+        </div>
+        <div class="modal-body small">
+          <div class="mb-2">Target Path: <code id="s3UploadTargetLabel">/</code></div>
+          <input type="file" id="s3UploadFilesInput" class="form-control" multiple required>
+          <div id="s3UploadStatus" class="mt-2 text-muted"></div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Close</button>
+          <button type="submit" class="btn btn-sm btn-primary" id="s3UploadSubmitBtn">Upload</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<!-- Text Editor Modal -->
+<div class="modal fade" id="s3TextEditorModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-xl modal-dialog-centered">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title"><i class="fas fa-file-code me-2 text-success"></i><span id="s3EditorTitle">Edit S3 Object</span></h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <div class="mb-2">
+          <label class="form-label small fw-bold">Object Key</label>
+          <input type="text" id="s3EditorKeyInput" class="form-control form-control-sm font-monospace">
+        </div>
+        <textarea id="s3EditorContent" class="form-control font-monospace small" rows="18" spellcheck="false"></textarea>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Cancel</button>
+        <button type="button" class="btn btn-sm btn-success" id="s3SaveTextBtn" onclick="saveTextObject()">Save to S3</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Presigned URL Modal -->
+<div class="modal fade" id="s3PresignModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title"><i class="fas fa-link me-2 text-primary"></i>Share Presigned Download URL</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body small">
+        <div class="mb-2">Object: <code id="s3PresignKeyLabel"></code></div>
+        <div class="input-group input-group-sm mb-3">
+          <span class="input-group-text">Expires In</span>
+          <select id="s3PresignTtl" class="form-select" onchange="generatePresignedLink()">
+            <option value="900">15 Minutes</option>
+            <option value="3600" selected>1 Hour</option>
+            <option value="86400">24 Hours</option>
+            <option value="604800">7 Days</option>
+          </select>
+        </div>
+        <div class="input-group input-group-sm">
+          <input type="text" id="s3PresignUrlInput" class="form-control font-monospace" readonly>
+          <button type="button" class="btn btn-outline-primary" onclick="copyPresignUrl()"><i class="fas fa-copy"></i> Copy</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Rename / Move Modal -->
+<div class="modal fade" id="s3RenameModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title"><i class="fas fa-i-cursor me-2 text-info"></i>Rename / Move Object</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body small">
+        <div class="mb-2">
+          <label class="form-label fw-semibold">Source Key</label>
+          <input type="text" id="s3RenameSrc" class="form-control form-control-sm font-monospace" readonly>
+        </div>
+        <div class="mb-2">
+          <label class="form-label fw-semibold">Destination Key</label>
+          <input type="text" id="s3RenameDst" class="form-control form-control-sm font-monospace" required>
+        </div>
+        <div class="form-check">
+          <input class="form-check-input" type="checkbox" id="s3RenameCopyOnly">
+          <label class="form-check-label" for="s3RenameCopyOnly">Keep original object (Copy instead of Move)</label>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Cancel</button>
+        <button type="button" class="btn btn-sm btn-primary" onclick="submitRenameMove()">Apply</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- New Bucket Modal -->
+<div class="modal fade" id="newBucketModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title"><i class="fas fa-database me-2 text-primary"></i>Create New S3 Bucket</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body small">
+        <label class="form-label fw-semibold">Bucket Name (lowercase, 3-63 chars)</label>
+        <input type="text" id="newBucketNameInput" class="form-control form-control-sm font-monospace" placeholder="my-new-bucket">
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Cancel</button>
+        <button type="button" class="btn btn-sm btn-primary" onclick="submitCreateBucket()">Create Bucket</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Server <-> S3 Sync Modal -->
+<div class="modal fade" id="serverSyncModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title"><i class="fas fa-exchange-alt me-2 text-info"></i>Sync Between Server &amp; S3</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body small">
+        <div class="mb-2">
+          <label class="form-label fw-semibold">Direction</label>
+          <select id="syncDirection" class="form-select form-select-sm" onchange="updateSyncHints()">
+            <option value="push">Push Server File/Folder &rarr; S3</option>
+            <option value="pull">Pull S3 Object &rarr; Server Folder</option>
+          </select>
+        </div>
+        <div class="mb-2">
+          <label class="form-label fw-semibold" id="syncServerLabel">Local Server Source Path (<code>/var/www</code> or <code>/backup</code>)</label>
+          <input type="text" id="syncServerPath" class="form-control form-control-sm font-monospace" placeholder="/backup/mysql/db.sql">
+        </div>
+        <div class="mb-2">
+          <label class="form-label fw-semibold" id="syncS3Label">Target S3 Folder Prefix</label>
+          <input type="text" id="syncS3Target" class="form-control form-control-sm font-monospace" placeholder="archives/">
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Cancel</button>
+        <button type="button" class="btn btn-sm btn-info text-white" id="syncSubmitBtn" onclick="submitServerSync()">Run Sync</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const CSRF_TOKEN = {{ csrf_token() | tojson }};
+const STORAGE_ID = {{ storage.id | tojson }};
+let _curBucket = {{ initial_bucket | tojson }};
+let _curPrefix = {{ initial_prefix | tojson }};
+let _nextToken = '';
+let _presignKey = '';
+let _debounceTimer = null;
+
+function escHtml(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+function showMsg(msg, isError) {
+  const errEl = document.getElementById('s3ErrorAlert');
+  const okEl = document.getElementById('s3SuccessToast');
+  errEl.classList.add('d-none');
+  okEl.classList.add('d-none');
+  if (!msg) return;
+  const el = isError ? errEl : okEl;
+  el.textContent = msg;
+  el.classList.remove('d-none');
+}
+
+function debouncedLoad() {
+  clearTimeout(_debounceTimer);
+  _debounceTimer = setTimeout(() => loadS3Objects(false), 250);
+}
+
+function renderBreadcrumbs() {
+  const ol = document.getElementById('s3Breadcrumb');
+  const parts = (_curPrefix || '').split('/').filter(Boolean);
+  let html = `<li class="breadcrumb-item"><a href="#" onclick="navigatePrefix(''); return false;"><code>${escHtml(_curBucket || 'root')}</code></a></li>`;
+  let acc = '';
+  for (let i = 0; i < parts.length; i++) {
+    acc += parts[i] + '/';
+    const p = acc;
+    if (i === parts.length - 1) {
+      html += `<li class="breadcrumb-item active">${escHtml(parts[i])}</li>`;
+    } else {
+      html += `<li class="breadcrumb-item"><a href="#" onclick="navigatePrefix(${JSON.stringify(p)}); return false;">${escHtml(parts[i])}</a></li>`;
+    }
+  }
+  ol.innerHTML = html;
+  document.getElementById('s3UploadTargetLabel').textContent = `${_curBucket || ''}/${_curPrefix}`;
+}
+
+function navigatePrefix(prefix) {
+  _curPrefix = prefix || '';
+  _nextToken = '';
+  loadS3Objects(false);
+}
+
+function changeBucket(bk) {
+  _curBucket = bk;
+  _curPrefix = '';
+  _nextToken = '';
+  loadS3Objects(false);
+}
+
+function updateSelectionUI() {
+  const count = document.querySelectorAll('.s3-item-cb:checked').length;
+  document.getElementById('s3SelectedCount').textContent = count;
+  document.getElementById('s3BulkDeleteBtn').classList.toggle('d-none', count === 0);
+}
+
+function toggleSelectAll(checked) {
+  document.querySelectorAll('.s3-item-cb').forEach(cb => { cb.checked = checked; });
+  updateSelectionUI();
+}
+
+async function loadS3Objects(appendPage) {
+  const tbody = document.getElementById('s3ObjectsBody');
+  const loadMoreBtn = document.getElementById('s3LoadMoreBtn');
+  if (!appendPage) {
+    _nextToken = '';
+    tbody.innerHTML = '<tr><td colspan="6" class="text-center py-4 text-muted"><i class="fas fa-spinner fa-spin me-1"></i> Loading...</td></tr>';
+  }
+  const search = document.getElementById('s3SearchInput').value.trim();
+  const params = new URLSearchParams({ bucket: _curBucket, prefix: _curPrefix, search });
+  if (appendPage && _nextToken) params.set('token', _nextToken);
+
+  try {
+    const res = await fetch(`/api/cluster/s3/${encodeURIComponent(STORAGE_ID)}/list?${params.toString()}`);
+    const json = await res.json();
+    if (!res.ok || !json.success) {
+      showMsg(json.message || 'Unable to list S3 objects.', true);
+      tbody.innerHTML = '<tr><td colspan="6" class="text-center py-4 text-muted">Failed to load bucket contents.</td></tr>';
+      return;
+    }
+    const d = json.data;
+    _curBucket = d.bucket || _curBucket;
+    _curPrefix = d.prefix || '';
+    _nextToken = d.next_token || '';
+
+    const bkSel = document.getElementById('s3BucketSelect');
+    if (d.buckets && d.buckets.length) {
+      bkSel.innerHTML = d.buckets.map(b => `<option value="${escHtml(b)}" ${b === _curBucket ? 'selected' : ''}>${escHtml(b)}</option>`).join('');
+    }
+    renderBreadcrumbs();
+
+    let rowsHtml = '';
+    if (!appendPage && _curPrefix) {
+      const parentParts = _curPrefix.replace(/\/$/, '').split('/');
+      parentParts.pop();
+      const parentPrefix = parentParts.length ? parentParts.join('/') + '/' : '';
+      rowsHtml += `<tr><td></td><td colspan="5"><a href="#" class="text-decoration-none fw-semibold" onclick='navigatePrefix(${JSON.stringify(parentPrefix)}); return false;'><i class="fas fa-level-up-alt me-2 text-muted"></i>.. (Parent Folder)</a></td></tr>`;
+    }
+
+    for (const fol of d.folders || []) {
+      rowsHtml += `
+        <tr>
+          <td class="ps-3"><input type="checkbox" class="form-check-input s3-item-cb" data-kind="prefix" value="${escHtml(fol.prefix)}" onchange="updateSelectionUI()"></td>
+          <td><a href="#" class="text-decoration-none fw-semibold" onclick='navigatePrefix(${JSON.stringify(fol.prefix)}); return false;'><i class="fas fa-folder text-warning me-2"></i>${escHtml(fol.name)}/</a></td>
+          <td class="text-muted">Folder</td>
+          <td class="text-muted">—</td>
+          <td class="text-muted">—</td>
+          <td class="text-end pe-3 text-nowrap">
+            <button type="button" class="btn btn-sm btn-outline-danger py-0 px-2" onclick='deleteSingle("prefix", ${JSON.stringify(fol.prefix)})' title="Delete Folder & Contents"><i class="fas fa-trash fa-xs"></i></button>
+          </td>
+        </tr>`;
+    }
+
+    for (const f of d.files || []) {
+      const dlUrl = `/cluster/s3/${encodeURIComponent(STORAGE_ID)}/download?bucket=${encodeURIComponent(_curBucket)}&key=${encodeURIComponent(f.key)}`;
+      rowsHtml += `
+        <tr>
+          <td class="ps-3"><input type="checkbox" class="form-check-input s3-item-cb" data-kind="key" value="${escHtml(f.key)}" onchange="updateSelectionUI()"></td>
+          <td class="font-monospace"><i class="fas ${f.is_text ? 'fa-file-code text-info' : 'fa-file text-secondary'} me-2"></i>${escHtml(f.name)}</td>
+          <td>${escHtml(f.size_str)}</td>
+          <td class="text-muted">${escHtml(f.last_modified || '—')}</td>
+          <td><span class="badge bg-light text-dark border">${escHtml(f.storage_class)}</span></td>
+          <td class="text-end pe-3 text-nowrap">
+            ${f.is_text ? `<button type="button" class="btn btn-sm btn-outline-success py-0 px-2 me-1" onclick='openTextEditor(${JSON.stringify(f.key)})' title="Edit Text"><i class="fas fa-edit fa-xs"></i></button>` : ''}
+            <a href="${dlUrl}" class="btn btn-sm btn-outline-primary py-0 px-2 me-1" title="Download"><i class="fas fa-download fa-xs"></i></a>
+            <div class="btn-group">
+              <button type="button" class="btn btn-sm btn-outline-secondary dropdown-toggle py-0 px-2" data-bs-toggle="dropdown" data-bs-popper-config='{"strategy":"fixed"}'>More</button>
+              <ul class="dropdown-menu dropdown-menu-end small">
+                <li><button class="dropdown-item" onclick='openPresignModal(${JSON.stringify(f.key)})'><i class="fas fa-link me-2 text-primary"></i>Share Presigned URL</button></li>
+                <li><button class="dropdown-item" onclick='openRenameModal(${JSON.stringify(f.key)})'><i class="fas fa-i-cursor me-2 text-info"></i>Rename / Move / Copy</button></li>
+                <li><hr class="dropdown-divider"></li>
+                <li><button class="dropdown-item" onclick='setAcl(${JSON.stringify(f.key)}, "public-read")'><i class="fas fa-globe me-2 text-success"></i>Make Public-Read</button></li>
+                <li><button class="dropdown-item" onclick='setAcl(${JSON.stringify(f.key)}, "private")'><i class="fas fa-lock me-2 text-secondary"></i>Make Private</button></li>
+              </ul>
+            </div>
+            <button type="button" class="btn btn-sm btn-outline-danger py-0 px-2 ms-1" onclick='deleteSingle("key", ${JSON.stringify(f.key)})' title="Delete"><i class="fas fa-trash fa-xs"></i></button>
+          </td>
+        </tr>`;
+    }
+
+    if (appendPage) {
+      tbody.insertAdjacentHTML('beforeend', rowsHtml);
+    } else {
+      tbody.innerHTML = rowsHtml || '<tr><td colspan="6" class="text-center py-4 text-muted">Folder is empty.</td></tr>';
+    }
+    document.getElementById('s3MasterCb').checked = false;
+    updateSelectionUI();
+    loadMoreBtn.classList.toggle('d-none', !d.is_truncated);
+    document.getElementById('s3FooterInfo').textContent = `${(d.folders || []).length} folder(s), ${(d.files || []).length} file(s) shown`;
+  } catch (err) {
+    showMsg('Error loading objects: ' + err.message, true);
+  }
+}
+
+async function submitUpload(e) {
+  e.preventDefault();
+  const input = document.getElementById('s3UploadFilesInput');
+  const btn = document.getElementById('s3UploadSubmitBtn');
+  const st = document.getElementById('s3UploadStatus');
+  if (!input.files.length) return;
+  const fd = new FormData();
+  fd.append('bucket', _curBucket);
+  fd.append('prefix', _curPrefix);
+  for (const f of input.files) fd.append('files', f);
+
+  btn.disabled = true;
+  st.textContent = `Uploading ${input.files.length} file(s)...`;
+  try {
+    const res = await fetch(`/api/cluster/s3/${encodeURIComponent(STORAGE_ID)}/upload`, {
+      method: 'POST',
+      headers: { 'X-CSRFToken': CSRF_TOKEN },
+      body: fd
+    });
+    const json = await res.json();
+    if (!res.ok || !json.success) {
+      st.textContent = json.message || 'Upload failed.';
+      return;
+    }
+    bootstrap.Modal.getInstance(document.getElementById('s3UploadModal')).hide();
+    input.value = '';
+    st.textContent = '';
+    showMsg(json.message, false);
+    loadS3Objects(false);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function openNewFolderModal() {
+  const name = prompt('Enter new folder name:');
+  if (!name || !name.trim()) return;
+  const fullPrefix = _curPrefix + name.trim().replace(/^\/+|\/+$/g, '');
+  const res = await fetch(`/api/cluster/s3/${encodeURIComponent(STORAGE_ID)}/folder`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-CSRFToken': CSRF_TOKEN },
+    body: JSON.stringify({ bucket: _curBucket, prefix: fullPrefix })
+  });
+  const json = await res.json();
+  showMsg(json.message, !json.success);
+  if (json.success) loadS3Objects(false);
+}
+
+function openNewTextFileModal() {
+  document.getElementById('s3EditorTitle').textContent = 'New S3 Text File';
+  document.getElementById('s3EditorKeyInput').value = _curPrefix + 'new-file.txt';
+  document.getElementById('s3EditorContent').value = '';
+  bootstrap.Modal.getOrCreateInstance(document.getElementById('s3TextEditorModal')).show();
+}
+
+async function openTextEditor(key) {
+  document.getElementById('s3EditorTitle').textContent = 'Edit S3 Text Object';
+  document.getElementById('s3EditorKeyInput').value = key;
+  document.getElementById('s3EditorContent').value = 'Loading...';
+  bootstrap.Modal.getOrCreateInstance(document.getElementById('s3TextEditorModal')).show();
+
+  const res = await fetch(`/api/cluster/s3/${encodeURIComponent(STORAGE_ID)}/text?bucket=${encodeURIComponent(_curBucket)}&key=${encodeURIComponent(key)}`);
+  const json = await res.json();
+  if (!json.success) {
+    showMsg(json.message, true);
+    bootstrap.Modal.getInstance(document.getElementById('s3TextEditorModal'))?.hide();
+    return;
+  }
+  document.getElementById('s3EditorContent').value = json.content || '';
+}
+
+async function saveTextObject() {
+  const key = document.getElementById('s3EditorKeyInput').value.trim();
+  const content = document.getElementById('s3EditorContent').value;
+  const res = await fetch(`/api/cluster/s3/${encodeURIComponent(STORAGE_ID)}/text`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-CSRFToken': CSRF_TOKEN },
+    body: JSON.stringify({ bucket: _curBucket, key, content })
+  });
+  const json = await res.json();
+  showMsg(json.message, !json.success);
+  if (json.success) {
+    bootstrap.Modal.getInstance(document.getElementById('s3TextEditorModal'))?.hide();
+    loadS3Objects(false);
+  }
+}
+
+function openPresignModal(key) {
+  _presignKey = key;
+  document.getElementById('s3PresignKeyLabel').textContent = key;
+  bootstrap.Modal.getOrCreateInstance(document.getElementById('s3PresignModal')).show();
+  generatePresignedLink();
+}
+
+async function generatePresignedLink() {
+  const ttl = document.getElementById('s3PresignTtl').value;
+  const res = await fetch(`/api/cluster/s3/${encodeURIComponent(STORAGE_ID)}/presign`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-CSRFToken': CSRF_TOKEN },
+    body: JSON.stringify({ bucket: _curBucket, key: _presignKey, expires_in: ttl })
+  });
+  const json = await res.json();
+  document.getElementById('s3PresignUrlInput').value = json.success ? json.url : (json.message || 'Error');
+}
+
+function copyPresignUrl() {
+  const el = document.getElementById('s3PresignUrlInput');
+  el.select();
+  navigator.clipboard.writeText(el.value);
+}
+
+function openRenameModal(key) {
+  document.getElementById('s3RenameSrc').value = key;
+  document.getElementById('s3RenameDst').value = key;
+  document.getElementById('s3RenameCopyOnly').checked = false;
+  bootstrap.Modal.getOrCreateInstance(document.getElementById('s3RenameModal')).show();
+}
+
+async function submitRenameMove() {
+  const src_key = document.getElementById('s3RenameSrc').value;
+  const dst_key = document.getElementById('s3RenameDst').value.trim();
+  const move = !document.getElementById('s3RenameCopyOnly').checked;
+  const res = await fetch(`/api/cluster/s3/${encodeURIComponent(STORAGE_ID)}/rename`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-CSRFToken': CSRF_TOKEN },
+    body: JSON.stringify({ bucket: _curBucket, src_key, dst_key, move })
+  });
+  const json = await res.json();
+  showMsg(json.message, !json.success);
+  if (json.success) {
+    bootstrap.Modal.getInstance(document.getElementById('s3RenameModal'))?.hide();
+    loadS3Objects(false);
+  }
+}
+
+async function setAcl(key, acl) {
+  const res = await fetch(`/api/cluster/s3/${encodeURIComponent(STORAGE_ID)}/acl`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-CSRFToken': CSRF_TOKEN },
+    body: JSON.stringify({ bucket: _curBucket, key, acl })
+  });
+  const json = await res.json();
+  showMsg(json.message, !json.success);
+}
+
+async function deleteSingle(kind, target) {
+  const label = kind === 'prefix' ? `folder "${target}" and ALL objects inside it` : `object "${target}"`;
+  if (!confirm(`Delete ${label} from "${_curBucket}"?`)) return;
+  const res = await fetch(`/api/cluster/s3/${encodeURIComponent(STORAGE_ID)}/delete`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-CSRFToken': CSRF_TOKEN },
+    body: JSON.stringify({
+      bucket: _curBucket,
+      keys: kind === 'key' ? [target] : [],
+      prefixes: kind === 'prefix' ? [target] : []
+    })
+  });
+  const json = await res.json();
+  showMsg(json.message, !json.success);
+  if (json.success) loadS3Objects(false);
+}
+
+async function bulkDeleteSelected() {
+  const cbs = Array.from(document.querySelectorAll('.s3-item-cb:checked'));
+  if (!cbs.length) return;
+  if (!confirm(`Delete ${cbs.length} selected item(s) from "${_curBucket}"?`)) return;
+  const keys = cbs.filter(c => c.dataset.kind === 'key').map(c => c.value);
+  const prefixes = cbs.filter(c => c.dataset.kind === 'prefix').map(c => c.value);
+  const res = await fetch(`/api/cluster/s3/${encodeURIComponent(STORAGE_ID)}/delete`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-CSRFToken': CSRF_TOKEN },
+    body: JSON.stringify({ bucket: _curBucket, keys, prefixes })
+  });
+  const json = await res.json();
+  showMsg(json.message, !json.success);
+  if (json.success) loadS3Objects(false);
+}
+
+async function submitCreateBucket() {
+  const bk = document.getElementById('newBucketNameInput').value.trim();
+  const res = await fetch(`/api/cluster/s3/${encodeURIComponent(STORAGE_ID)}/bucket`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-CSRFToken': CSRF_TOKEN },
+    body: JSON.stringify({ bucket: bk })
+  });
+  const json = await res.json();
+  showMsg(json.message, !json.success);
+  if (json.success) {
+    bootstrap.Modal.getInstance(document.getElementById('newBucketModal'))?.hide();
+    changeBucket(bk);
+  }
+}
+
+function updateSyncHints() {
+  const dir = document.getElementById('syncDirection').value;
+  if (dir === 'push') {
+    document.getElementById('syncServerLabel').innerHTML = 'Local Server Source Path (<code>/var/www</code> or <code>/backup</code>)';
+    document.getElementById('syncS3Label').textContent = 'Target S3 Folder Prefix';
+    document.getElementById('syncS3Target').value = _curPrefix;
+  } else {
+    document.getElementById('syncServerLabel').innerHTML = 'Local Destination Folder (<code>/var/www</code> or <code>/backup</code>)';
+    document.getElementById('syncS3Label').textContent = 'Source S3 Object Key';
+  }
+}
+
+async function submitServerSync() {
+  const btn = document.getElementById('syncSubmitBtn');
+  btn.disabled = true;
+  try {
+    const res = await fetch(`/api/cluster/s3/${encodeURIComponent(STORAGE_ID)}/server-sync`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-CSRFToken': CSRF_TOKEN },
+      body: JSON.stringify({
+        bucket: _curBucket,
+        direction: document.getElementById('syncDirection').value,
+        server_path: document.getElementById('syncServerPath').value.trim(),
+        s3_target: document.getElementById('syncS3Target').value.trim()
+      })
+    });
+    const json = await res.json();
+    showMsg(json.message, !json.success);
+    if (json.success) {
+      bootstrap.Modal.getInstance(document.getElementById('serverSyncModal'))?.hide();
+      loadS3Objects(false);
+    }
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+loadS3Objects(false);
+</script>
+{% endblock %}
+

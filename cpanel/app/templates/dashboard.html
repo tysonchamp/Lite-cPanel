@@ -6,7 +6,9 @@
 <div class="row g-4">
     <div class="col-md-4">
         <div class="stat-card">
-            <i class="fas fa-microchip"></i>
+            <div class="stat-card-icon bg-primary-subtle text-primary">
+                <i class="fas fa-microchip"></i>
+            </div>
             <h3>CPU Usage</h3>
             <p id="cpuStat">{{ stats.cpu }}%</p>
             <div class="progress-bar-custom">
@@ -16,7 +18,9 @@
     </div>
     <div class="col-md-4">
         <div class="stat-card">
-            <i class="fas fa-memory"></i>
+            <div class="stat-card-icon bg-info-subtle text-info">
+                <i class="fas fa-memory"></i>
+            </div>
             <h3>RAM Usage</h3>
             <p id="ramStat">{{ stats.ram_used }} GB / {{ stats.ram_total }} GB</p>
             <div class="progress-bar-custom">
@@ -26,11 +30,179 @@
     </div>
     <div class="col-md-4">
         <div class="stat-card">
-            <i class="fas fa-hdd"></i>
+            <div class="stat-card-icon bg-warning-subtle text-warning">
+                <i class="fas fa-hdd"></i>
+            </div>
             <h3>Disk Usage</h3>
             <p id="diskStat">{{ stats.disk_used }} GB / {{ stats.disk_total }} GB</p>
             <div class="progress-bar-custom">
                 <div id="diskProgress" class="progress-bar-fill" style="width: {{ stats.disk_percent }}%;"></div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Cluster Fleet Overview (Instant Multi-Server Summary) -->
+<div class="row g-4 mt-2">
+    <div class="col-12">
+        <div class="card shadow-sm border-0">
+            <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+                <div class="d-flex flex-wrap align-items-center gap-2">
+                    <h6 class="mb-0 fw-bold"><i class="fas fa-network-wired me-2 text-primary"></i>Cluster Overview</h6>
+                    <span class="badge bg-primary-subtle text-primary border border-primary-subtle">{{ cluster_summary.total_nodes }} Node{{ 's' if cluster_summary.total_nodes != 1 else '' }}</span>
+                    <span class="badge bg-success-subtle text-success border border-success-subtle">{{ cluster_summary.online }} Online</span>
+                    {% if cluster_summary.offline > 0 %}
+                    <span class="badge bg-danger-subtle text-danger border border-danger-subtle">{{ cluster_summary.offline }} Offline</span>
+                    {% endif %}
+                    <span class="badge bg-light text-dark border">{{ cluster_summary.total_domains }} Site{{ 's' if cluster_summary.total_domains != 1 else '' }}</span>
+                    <span class="badge bg-light text-dark border">{{ cluster_summary.total_databases }} DB{{ 's' if cluster_summary.total_databases != 1 else '' }}</span>
+                    {% if s3_storages %}
+                    <span class="badge bg-info-subtle text-info border border-info-subtle">{{ s3_storages|length }} S3 Bucket{{ 's' if s3_storages|length != 1 else '' }}</span>
+                    {% endif %}
+                    {% if cluster_summary.pending_updates > 0 %}
+                    <span class="badge bg-warning text-dark">{{ cluster_summary.pending_updates }} Pending Updates</span>
+                    {% endif %}
+                </div>
+                <div class="d-flex flex-wrap gap-2">
+                    {% if cluster_nodes %}
+                    <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2" onclick="checkDashboardClusterNodes(this)">
+                        <i class="fas fa-sync-alt me-1"></i>Refresh Nodes
+                    </button>
+                    {% endif %}
+                    <a href="{{ url_for('cluster') }}" class="btn btn-sm btn-primary py-0 px-2">
+                        <i class="fas fa-server me-1"></i>{% if cluster_nodes %}Manage Cluster{% else %}Add Server Node{% endif %}
+                    </a>
+                </div>
+            </div>
+            <div class="card-body p-0">
+                <div class="table-responsive">
+                    <table class="table table-hover table-sm align-middle mb-0" style="font-size: 12px;">
+                        <thead class="bg-light">
+                            <tr>
+                                <th class="ps-3">Node</th>
+                                <th>Status</th>
+                                <th>OS / Uptime</th>
+                                <th>RAM</th>
+                                <th>Disk</th>
+                                <th>Sites / DBs</th>
+                                <th class="text-end pe-3">Checked / Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td class="ps-3">
+                                    <span class="fw-bold">{{ server_info.hostname }}</span>
+                                    <span class="badge bg-primary-subtle text-primary border ms-1" style="font-size: 10px;">LOCAL</span>
+                                    <div class="text-muted font-monospace" style="font-size: 10px;">{{ server_info.ip_address }}</div>
+                                </td>
+                                <td><span class="badge bg-success" style="font-size: 10px;">ONLINE</span></td>
+                                <td>
+                                    <div class="text-truncate" style="max-width: 210px;">{{ cluster_local.os }}</div>
+                                    <small class="text-muted">Up: {{ cluster_local.uptime }}</small>
+                                </td>
+                                <td style="min-width: 125px;">
+                                    <div class="small">{{ cluster_local.ram_used_gb }}/{{ cluster_local.ram_total_gb }} GB ({{ cluster_local.ram_pct }}%)</div>
+                                    <div class="progress" style="height: 4px;"><div class="progress-bar bg-info" style="width: {{ cluster_local.ram_pct }}%;"></div></div>
+                                </td>
+                                <td style="min-width: 125px;">
+                                    <div class="small">{{ cluster_local.disk_used_gb }}/{{ cluster_local.disk_total_gb }} GB ({{ cluster_local.disk_pct }}%)</div>
+                                    <div class="progress" style="height: 4px;"><div class="progress-bar bg-success" style="width: {{ cluster_local.disk_pct }}%;"></div></div>
+                                </td>
+                                <td>
+                                    <strong>{{ cluster_local.domains }}</strong> / <strong>{{ cluster_local.databases }}</strong>
+                                </td>
+                                <td class="text-end pe-3 text-muted small">Live</td>
+                            </tr>
+                            {% for n in cluster_nodes %}
+                            {% set m = n.metrics or {} %}
+                            <tr class="dash-cluster-row" data-node-id="{{ n.id }}">
+                                <td class="ps-3">
+                                    <span class="fw-bold">{{ n.name }}</span>
+                                    {% if n.tags %}<span class="badge bg-light text-dark border ms-1" style="font-size: 10px;">{{ n.tags }}</span>{% endif %}
+                                    <div class="text-muted font-monospace" style="font-size: 10px;">{{ n.ssh_user }}@{{ n.host }}:{{ n.ssh_port }}</div>
+                                </td>
+                                <td>
+                                    {% if n.last_status == 'online' %}
+                                    <span class="badge bg-success" style="font-size: 10px;">ONLINE</span>
+                                    {% elif n.last_status == 'offline' %}
+                                    <span class="badge bg-danger" style="font-size: 10px;" title="{{ n.last_error }}">OFFLINE</span>
+                                    {% else %}
+                                    <span class="badge bg-secondary" style="font-size: 10px;">UNKNOWN</span>
+                                    {% endif %}
+                                </td>
+                                <td>
+                                    {% if m.os %}
+                                    <div class="text-truncate" style="max-width: 210px;">{{ m.os }}</div>
+                                    <small class="text-muted">Up: {{ m.uptime or '—' }}</small>
+                                    {% else %}
+                                    <span class="text-muted small">{{ n.last_error or 'Not checked yet' }}</span>
+                                    {% endif %}
+                                </td>
+                                <td style="min-width: 125px;">
+                                    {% if m.ram_total_gb %}
+                                    <div class="small">{{ m.ram_used_gb }}/{{ m.ram_total_gb }} GB ({{ m.ram_pct }}%)</div>
+                                    <div class="progress" style="height: 4px;"><div class="progress-bar bg-info" style="width: {{ m.ram_pct }}%;"></div></div>
+                                    {% else %}—{% endif %}
+                                </td>
+                                <td style="min-width: 125px;">
+                                    {% if m.disk_total_gb %}
+                                    <div class="small">{{ m.disk_used_gb }}/{{ m.disk_total_gb }} GB ({{ m.disk_pct }}%)</div>
+                                    <div class="progress" style="height: 4px;"><div class="progress-bar bg-success" style="width: {{ m.disk_pct }}%;"></div></div>
+                                    {% else %}—{% endif %}
+                                </td>
+                                <td>
+                                    {% if m %}
+                                    <strong>{{ m.domains or 0 }}</strong> / <strong>{{ m.databases or 0 }}</strong>
+                                    {% if m.pending_updates %}
+                                    <div><span class="badge bg-warning text-dark" style="font-size: 9px;">{{ m.pending_updates }} updates</span></div>
+                                    {% endif %}
+                                    {% else %}—{% endif %}
+                                </td>
+                                <td class="text-end pe-3 text-nowrap">
+                                    <small class="text-muted me-2">{{ n.last_checked_str or 'Never' }}</small>
+                                    <button type="button" class="btn btn-sm btn-outline-primary py-0 px-1 me-1" onclick="checkSingleDashNode('{{ n.id }}', this)" title="Refresh Node Health">
+                                        <i class="fas fa-sync-alt fa-xs"></i>
+                                    </button>
+                                    <a href="{{ n.panel_url }}" target="_blank" rel="noopener" class="btn btn-sm btn-outline-secondary py-0 px-1" title="Open Remote Panel">
+                                        <i class="fas fa-external-link-alt fa-xs"></i>
+                                    </a>
+                                </td>
+                            </tr>
+                            {% endfor %}
+                            {% for s in s3_storages or [] %}
+                            <tr>
+                                <td class="ps-3">
+                                    <span class="fw-bold">{{ s.name }}</span>
+                                    <span class="badge bg-info-subtle text-info border ms-1" style="font-size: 10px;">S3 / {{ s.provider_label }}</span>
+                                    <div class="text-muted font-monospace text-truncate" style="max-width: 240px; font-size: 10px;">{{ s.bucket or 'All buckets' }}{% if s.endpoint_url %} &middot; {{ s.endpoint_url }}{% endif %}</div>
+                                </td>
+                                <td>
+                                    {% if s.last_status == 'connected' %}
+                                    <span class="badge bg-success" style="font-size: 10px;">CONNECTED</span>
+                                    {% elif s.last_status == 'error' %}
+                                    <span class="badge bg-danger" style="font-size: 10px;" title="{{ s.last_error }}">ERROR</span>
+                                    {% else %}
+                                    <span class="badge bg-secondary" style="font-size: 10px;">UNKNOWN</span>
+                                    {% endif %}
+                                </td>
+                                <td class="text-muted small">{{ s.provider_label }} ({{ s.region or 'default' }})</td>
+                                <td colspan="2" class="text-muted small">
+                                    {% if s.last_status == 'connected' %}
+                                    <strong>{{ s.stats.object_count or 0 }}{{ '+' if s.stats.truncated else '' }}</strong> objects ({{ s.total_size_str }})
+                                    {% else %}—{% endif %}
+                                </td>
+                                <td class="text-muted small">{{ s.stats.bucket_count or (1 if s.bucket else 0) }} bucket(s)</td>
+                                <td class="text-end pe-3 text-nowrap">
+                                    <small class="text-muted me-2">{{ s.last_checked_str or 'Never' }}</small>
+                                    <a href="{{ url_for('cluster_s3_browser', storage_id=s.id) }}" class="btn btn-sm btn-outline-success py-0 px-2" title="Browse S3 Files">
+                                        <i class="fas fa-folder-open fa-xs me-1"></i>Files
+                                    </a>
+                                </td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
             </div>
         </div>
     </div>
@@ -131,11 +303,52 @@
     </div>
 </div>
 
+<div class="row g-4 mt-2">
+    <div class="col-12">
+        <div class="card shadow-sm border-0">
+            <div class="card-body py-3 d-flex flex-wrap justify-content-between align-items-center gap-3">
+                <div class="d-flex align-items-center gap-3">
+                    <div class="rounded-3 bg-primary-subtle text-primary p-2 px-3">
+                        <i class="fas fa-box-open fa-lg"></i>
+                    </div>
+                    <div>
+                        <div class="d-flex flex-wrap align-items-center gap-2">
+                            <span class="fw-bold small text-uppercase text-muted">OS Updates (APT)</span>
+                            {% if os_update.update_available %}
+                                <span class="badge bg-warning text-dark"><i class="fas fa-arrow-circle-up me-1"></i>{{ os_update.total_count }} Available</span>
+                                {% if os_update.security_count > 0 %}
+                                    <span class="badge bg-danger"><i class="fas fa-shield-alt me-1"></i>{{ os_update.security_count }} Security</span>
+                                {% endif %}
+                            {% else %}
+                                <span class="badge bg-success"><i class="fas fa-check-circle me-1"></i>Up to Date</span>
+                            {% endif %}
+                            {% if os_update.reboot_required %}
+                                <span class="badge bg-danger-subtle text-danger border border-danger-subtle"><i class="fas fa-exclamation-triangle me-1"></i>Reboot Required</span>
+                            {% endif %}
+                        </div>
+                        <div class="small text-muted mt-1">
+                            {{ os_update.os_name }} &middot; Kernel <code class="small">{{ os_update.kernel }}</code> &middot; Checked: {{ os_update.checked_at }}
+                        </div>
+                    </div>
+                </div>
+                <div class="d-flex flex-wrap gap-2">
+                    <a href="{{ url_for('server_updates') }}" class="btn btn-sm btn-outline-primary">
+                        <i class="fas fa-box-open me-1"></i> Manage Updates
+                    </a>
+                    <button type="button" class="btn btn-sm btn-outline-danger" onclick="openGlobalRebootModal()">
+                        <i class="fas fa-power-off me-1"></i> Reboot Server
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
 <!-- Detailed Server Information Section -->
 <div class="row g-4 mt-2">
     <div class="col-12">
         <div class="card shadow-sm border-0">
-            <div class="card-header bg-white border-bottom">
+            <div class="card-header border-bottom">
                 <h6 class="mb-0 fw-bold"><i class="fas fa-info-circle me-2 text-primary"></i>Server Specifications</h6>
             </div>
             <div class="card-body py-4">
@@ -308,5 +521,42 @@
     setInterval(fetchSysinfo, 3000);
     fetchSysinfo();
     fetchServices();
+
+    async function checkSingleDashNode(nodeId, btn) {
+        const prev = btn ? btn.innerHTML : '';
+        if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fas fa-spinner fa-spin fa-xs"></i>'; }
+        try {
+            await fetch("{{ url_for('api_cluster_check') }}", {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'X-CSRFToken': '{{ csrf_token() }}' },
+                body: JSON.stringify({ node_id: nodeId })
+            });
+            window.location.reload();
+        } catch (e) {
+            alert('Failed to check node: ' + e.message);
+        } finally {
+            if (btn) { btn.disabled = false; btn.innerHTML = prev; }
+        }
+    }
+
+    async function checkDashboardClusterNodes(btn) {
+        const rows = document.querySelectorAll('.dash-cluster-row');
+        if (!rows.length) return;
+        const prev = btn.innerHTML;
+        btn.disabled = true;
+        btn.innerHTML = '<i class="fas fa-spinner fa-spin me-1"></i>Checking...';
+        for (const r of rows) {
+            try {
+                await fetch("{{ url_for('api_cluster_check') }}", {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'X-CSRFToken': '{{ csrf_token() }}' },
+                    body: JSON.stringify({ node_id: r.dataset.nodeId })
+                });
+            } catch (e) { }
+        }
+        btn.innerHTML = prev;
+        btn.disabled = false;
+        window.location.reload();
+    }
 </script>
 {% endblock %}

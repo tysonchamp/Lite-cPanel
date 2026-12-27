@@ -1,4 +1,4 @@
-from flask import Flask, render_template, request, redirect, url_for, session, flash, jsonify
+from flask import Flask, render_template, request, redirect, url_for, session, flash, jsonify, Response, stream_with_context
 import os
 import glob
 import json
@@ -49,7 +49,8 @@ except Exception:
     pass
 
 import psutil
-from auth import check_system_password, login_required
+from auth import check_system_password, change_system_password, login_required
+import os_updates_mgr
 from dotenv import load_dotenv
 from flask_wtf.csrf import CSRFProtect
 
@@ -334,6 +335,160 @@ def logout():
     flash('You have been logged out.', 'info')
     return redirect(url_for('login'))
 
+
+def _handle_self_password_update():
+    """Validate and apply a password change for the currently logged-in account."""
+    username = session.get('username') or ''
+    current_password = request.form.get('current_password') or ''
+    new_password = request.form.get('new_password') or ''
+    confirm_password = request.form.get('confirm_password') or ''
+
+    if not current_password or not new_password or not confirm_password:
+        flash('All password fields are required.', 'danger')
+        return False
+
+    if new_password != confirm_password:
+        flash('New password and confirmation do not match.', 'danger')
+        return False
+
+    ok, msg = change_system_password(
+        username,
+        new_password,
+        current_password=current_password,
+        verify_current=True,
+    )
+    flash(msg, 'success' if ok else 'danger')
+    return ok
+
+
+@app.route('/account/password', methods=['GET', 'POST'])
+@login_required
+def account_password():
+    if request.method == 'POST':
+        _handle_self_password_update()
+        return redirect(url_for('account_password'))
+    return render_template('account_password.html')
+
+
+@app.route('/account/change-password', methods=['POST'])
+@login_required
+def change_own_password():
+    next_url = request.form.get('next') or ''
+    if not next_url.startswith('/') or next_url.startswith('//'):
+        next_url = url_for('dashboard')
+    _handle_self_password_update()
+    return redirect(next_url)
+
+
+# --- OS Updates (APT) & Server Reboot ---
+
+def _os_updates_stream_response(gen):
+    return Response(
+        stream_with_context(gen),
+        mimetype='application/x-ndjson',
+        headers={
+            'Cache-Control': 'no-cache',
+            'X-Accel-Buffering': 'no',
+        },
+    )
+
+
+@app.route('/server-updates')
+@login_required
+def server_updates():
+    os_info = os_updates_mgr.get_os_info()
+    cached = os_updates_mgr.load_cached_updates()
+    if cached is None:
+        cached = os_updates_mgr.list_upgradable_packages(run_apt_update=False)
+    return render_template(
+        'server_updates.html',
+        os_info=os_info,
+        updates_data=cached,
+        autoupdate=os_updates_mgr.get_autoupdate_settings(),
+        autoupdate_presets=os_updates_mgr.AUTOUPDATE_SCHEDULE_PRESETS,
+    )
+
+
+@app.route('/server-updates/check', methods=['POST'])
+@login_required
+def server_updates_check():
+    return _os_updates_stream_response(os_updates_mgr.apt_update_stream_generator())
+
+
+@app.route('/server-updates/upgrade', methods=['POST'])
+@login_required
+def server_updates_upgrade():
+    payload = request.get_json(silent=True) if request.is_json else None
+    if payload is None:
+        mode = (request.form.get('mode') or 'all').strip().lower()
+        raw_pkgs = request.form.getlist('packages')
+        if len(raw_pkgs) == 1 and raw_pkgs[0].strip().startswith('['):
+            try:
+                raw_pkgs = json.loads(raw_pkgs[0])
+            except ValueError:
+                raw_pkgs = []
+    else:
+        mode = str(payload.get('mode') or 'all').strip().lower()
+        raw_pkgs = payload.get('packages') or []
+    return _os_updates_stream_response(os_updates_mgr.apt_upgrade_stream_generator(mode=mode, selected_packages=raw_pkgs))
+
+
+@app.route('/api/server-updates/status')
+@login_required
+def server_updates_status():
+    cached = os_updates_mgr.load_cached_updates()
+    if cached is None:
+        cached = os_updates_mgr.list_upgradable_packages(run_apt_update=False)
+    return jsonify({
+        'success': True,
+        'summary': os_updates_mgr.get_os_updates_summary(refresh=False),
+        'data': cached,
+    })
+
+
+@app.route('/server-updates/reboot', methods=['POST'])
+@login_required
+def server_updates_reboot():
+    payload = request.get_json(silent=True) if request.is_json else request.form
+    confirm = str((payload or {}).get('confirm') or '').strip().upper()
+    if confirm != 'REBOOT':
+        return jsonify({'success': False, 'message': 'Please type REBOOT to confirm server restart.'}), 400
+    ok, msg = os_updates_mgr.trigger_server_reboot(delay_seconds=2)
+    return jsonify({'success': ok, 'message': msg}), (200 if ok else 409)
+
+
+@app.route('/server-updates/auto-settings', methods=['POST'])
+@login_required
+def server_updates_auto_settings():
+    ok, msg = os_updates_mgr.save_autoupdate_settings({
+        'enabled': request.form.get('enabled') == '1',
+        'schedule_preset': request.form.get('schedule_preset', 'daily_03'),
+        'include_kernel': request.form.get('include_kernel') == '1',
+        'auto_reboot': request.form.get('auto_reboot') == '1',
+        'reboot_window_hour': request.form.get('reboot_window_hour', 3),
+        'telegram_bot_token': request.form.get('telegram_bot_token', ''),
+        'telegram_chat_id': request.form.get('telegram_chat_id', ''),
+        'notify_email': request.form.get('notify_email', ''),
+        'smtp_host': request.form.get('smtp_host', ''),
+        'smtp_port': request.form.get('smtp_port', 587),
+        'smtp_user': request.form.get('smtp_user', ''),
+        'smtp_pass': request.form.get('smtp_pass', ''),
+        'smtp_tls': request.form.get('smtp_tls') == '1',
+    })
+    flash(msg, 'success' if ok else 'danger')
+    return redirect(url_for('server_updates') + '#autoUpdateCard')
+
+
+@app.route('/server-updates/test-notify', methods=['POST'])
+@login_required
+def server_updates_test_notify():
+    import socket
+    ok, msg = os_updates_mgr.send_update_notification(
+        'Lite cPanel Test Notification',
+        f'OS Auto-Update notifications are working on {socket.gethostname()}.',
+    )
+    return jsonify({'success': ok, 'message': msg}), (200 if ok else 400)
+
 @app.route('/dashboard')
 @login_required
 def dashboard():
@@ -386,6 +541,9 @@ def dashboard():
         ports = sorted(list(set(ports)))
     except: pass
 
+    os_info_data = os_updates_mgr.get_os_info()
+    os_update_summary = os_updates_mgr.get_os_updates_summary(refresh=False)
+
     server_info = {
         'hostname': hostname,
         'ip_address': ip_address,
@@ -393,7 +551,7 @@ def dashboard():
         'processor': DASHBOARD_CACHE.get('cpu_model', 'Unknown'),
         'cpu_cores': psutil.cpu_count(logical=True),
         'cpu_freq': f"{psutil.cpu_freq().current:.0f} MHz" if psutil.cpu_freq() else "N/A",
-        'os': "Linux", # Simplified for speed, can be improved
+        'os': os_info_data.get('pretty_name', 'Linux'),
         'kernel': platform.release(),
         'platform': f"{platform.machine()} {platform.system()}",
         'uptime': uptime_str,
@@ -403,7 +561,43 @@ def dashboard():
         'last_backup': "Check Backups Page"
     }
 
-    return render_template('dashboard.html', server_info=server_info, stats=stats, traffic_stats=traffic_stats)
+    local_cluster_metrics = {
+        'os': os_info_data.get('pretty_name', 'Linux'),
+        'uptime': uptime_str,
+        'ram_used_gb': stats['ram_used'],
+        'ram_total_gb': stats['ram_total'],
+        'ram_pct': stats['ram_percent'],
+        'disk_used_gb': stats['disk_used'],
+        'disk_total_gb': stats['disk_total'],
+        'disk_pct': stats['disk_percent'],
+        'domains': 0,
+        'databases': 0,
+        'pending_updates': os_update_summary.get('total_count', 0),
+    }
+    try:
+        import domains_mgr
+        import database_mgr
+        local_cluster_metrics['domains'] = len(domains_mgr.get_virtual_hosts(include_docker_domains=True) or [])
+        local_cluster_metrics['databases'] = len(database_mgr.get_databases() or [])
+    except Exception:
+        pass
+
+    import cluster_mgr
+    import s3_mgr
+    cluster_local, cluster_nodes, cluster_summary = cluster_mgr.get_fleet_overview(local_metrics=local_cluster_metrics)
+    s3_storages = s3_mgr.list_storages()
+
+    return render_template(
+        'dashboard.html',
+        server_info=server_info,
+        stats=stats,
+        traffic_stats=traffic_stats,
+        os_update=os_update_summary,
+        cluster_local=cluster_local,
+        cluster_nodes=cluster_nodes,
+        cluster_summary=cluster_summary,
+        s3_storages=s3_storages,
+    )
 
 @app.route('/traffic')
 @login_required
@@ -983,7 +1177,23 @@ def cron():
     cron_jobs = get_cron_jobs()
     return render_template('cron.html', cron_jobs=cron_jobs)
 
-from backup_mgr import get_backup_settings, save_backup_settings, trigger_manual_backup, get_local_backups, delete_local_backup, get_backup_schedule_presets, ALLOWED_BACKUP_CRONS
+import uuid as _uuid_mod
+from flask import send_file as _flask_send_file
+from backup_mgr import (
+    get_backup_settings,
+    save_backup_settings,
+    trigger_manual_backup,
+    get_local_backups,
+    delete_local_backup,
+    get_backup_schedule_presets,
+    ALLOWED_BACKUP_CRONS,
+    get_backup_log,
+    get_local_backup_filepath,
+    list_s3_backups,
+    list_ftp_backups,
+    start_restore_job,
+    get_restore_job_status,
+)
 
 @app.route('/backups', methods=['GET', 'POST'])
 @login_required
@@ -1000,23 +1210,35 @@ def backups():
                 except ValueError:
                     s3_retention_days = ''
 
+            try:
+                retention_days = max(1, int(request.form.get('retention_days') or 7))
+            except ValueError:
+                retention_days = 7
+
+            ftp_proto = (request.form.get('ftp_protocol') or 'ftp').strip().lower()
+            if ftp_proto not in ('ftp', 'ftps', 'sftp'):
+                ftp_proto = 'ftp'
+
             settings = {
+                'backup_mysql': request.form.get('backup_mysql') == 'yes',
+                'backup_files': request.form.get('backup_files') == 'yes',
                 'local_enabled': request.form.get('local_enabled') == 'yes',
                 'ftp_enabled': request.form.get('ftp_enabled') == 'yes',
-                'ftp_host': request.form.get('ftp_host', ''),
-                'ftp_port': request.form.get('ftp_port', '21'),
-                'ftp_user': request.form.get('ftp_user', ''),
+                'ftp_protocol': ftp_proto,
+                'ftp_host': request.form.get('ftp_host', '').strip(),
+                'ftp_port': request.form.get('ftp_port', '22' if ftp_proto == 'sftp' else '21').strip(),
+                'ftp_user': request.form.get('ftp_user', '').strip(),
                 'ftp_pass': request.form.get('ftp_pass', ''),
-                'ftp_path': request.form.get('ftp_path', '/'),
+                'ftp_path': request.form.get('ftp_path', '/').strip(),
                 's3_enabled': request.form.get('s3_enabled') == 'yes',
-                's3_endpoint': request.form.get('s3_endpoint', ''),
-                's3_access_key': request.form.get('s3_access_key', ''),
+                's3_endpoint': request.form.get('s3_endpoint', '').strip(),
+                's3_access_key': request.form.get('s3_access_key', '').strip(),
                 's3_secret_key': request.form.get('s3_secret_key', ''),
                 's3_bucket': request.form.get('s3_bucket', '').strip(),
                 's3_region': request.form.get('s3_region', '').strip(),
                 's3_path': request.form.get('s3_path', '').strip().strip('/'),
                 's3_retention_days': s3_retention_days,
-                'retention_days': max(1, int(request.form.get('retention_days') or 7)),
+                'retention_days': retention_days,
                 'schedule': request.form.get('schedule', '').strip()
             }
             success, msg = save_backup_settings(settings)
@@ -1030,6 +1252,7 @@ def backups():
             filename = request.form.get('filename')
             success, msg = delete_local_backup(filename)
             flash(msg, "success" if success else "danger")
+            return redirect(url_for('backups', tab='local'))
             
         return redirect(url_for('backups'))
 
@@ -1037,13 +1260,134 @@ def backups():
     local_backups = get_local_backups()
     schedule_presets = get_backup_schedule_presets()
     is_legacy_schedule = bool(settings.get('schedule')) and settings.get('schedule') not in ALLOWED_BACKUP_CRONS
+    active_tab = (request.args.get('tab') or 'settings').strip()
+    if active_tab not in ('settings', 'local', 'ftp', 's3'):
+        active_tab = 'settings'
     return render_template(
         'backups.html',
         settings=settings,
         local_backups=local_backups,
         schedule_presets=schedule_presets,
-        is_legacy_schedule=is_legacy_schedule
+        is_legacy_schedule=is_legacy_schedule,
+        active_tab=active_tab,
     )
+
+
+@app.route('/backups/restore', methods=['POST'])
+@login_required
+def backups_restore():
+    """Starts a background restore job from a local backup, S3 object, FTP/SFTP file, or uploaded file."""
+    wants_json = (
+        request.headers.get('X-Requested-With') == 'XMLHttpRequest'
+        or 'application/json' in (request.headers.get('Accept') or '')
+    )
+
+    source_type = (request.form.get('source_type') or 'local').strip()
+    backup_type = (request.form.get('backup_type') or '').strip()
+    target_name = (request.form.get('target_name') or '').strip()
+    clean_replace = request.form.get('clean_replace') in ('yes', '1', 'true', 'on')
+    create_missing = request.form.get('create_missing', 'yes') in ('yes', '1', 'true', 'on')
+    create_safety_backup = request.form.get('create_safety_backup') in ('yes', '1', 'true', 'on')
+
+    staged_upload = None
+    cleanup_source = False
+    if source_type == 'upload':
+        upload_file = request.files.get('backup_file')
+        if not upload_file or not upload_file.filename:
+            msg = "Please select a backup file (.sql, .sql.gz, or .tar.gz) to upload."
+            if wants_json:
+                return jsonify({'success': False, 'message': msg}), 400
+            flash(msg, 'danger')
+            return redirect(url_for('backups'))
+
+        lower_name = upload_file.filename.lower()
+        if lower_name.endswith('.tar.gz'):
+            ext = '.tar.gz'
+        elif lower_name.endswith('.sql.gz'):
+            ext = '.sql.gz'
+        elif lower_name.endswith('.sql'):
+            ext = '.sql'
+        else:
+            msg = "Unsupported backup file extension. Allowed: .sql, .sql.gz, .tar.gz"
+            if wants_json:
+                return jsonify({'success': False, 'message': msg}), 400
+            flash(msg, 'danger')
+            return redirect(url_for('backups'))
+
+        os.makedirs('/tmp/lite_cpanel_restore', exist_ok=True)
+        staged_upload = os.path.join('/tmp/lite_cpanel_restore', f"upload_{_uuid_mod.uuid4().hex}{ext}")
+        upload_file.save(staged_upload)
+        source_identifier = staged_upload
+        cleanup_source = True
+    else:
+        source_identifier = (request.form.get('source_identifier') or '').strip()
+
+    ok, job_id, msg = start_restore_job(
+        source_type=source_type,
+        backup_type=backup_type,
+        target_name=target_name,
+        source_identifier=source_identifier,
+        clean_replace=clean_replace,
+        create_missing=create_missing,
+        create_safety_backup=create_safety_backup,
+        cleanup_source=cleanup_source,
+    )
+    if not ok and staged_upload and os.path.exists(staged_upload):
+        try:
+            os.remove(staged_upload)
+        except OSError:
+            pass
+
+    if wants_json:
+        return jsonify({'success': ok, 'job_id': job_id, 'message': msg}), (200 if ok else 400)
+
+    flash(msg, 'info' if ok else 'danger')
+    return redirect(url_for('backups'))
+
+
+@app.route('/backups/restore-status/<job_id>')
+@login_required
+def backups_restore_status(job_id):
+    """Returns JSON status of a running or finished backup restore job."""
+    job = get_restore_job_status(job_id)
+    if not job:
+        return jsonify({'status': 'not_found', 'message': 'Restore job not found.'}), 404
+    return jsonify(job)
+
+
+@app.route('/backups/download')
+@login_required
+def backups_download():
+    """Downloads a local backup archive or SQL dump safely."""
+    filename = request.args.get('filename', '')
+    filepath = get_local_backup_filepath(filename)
+    if not filepath:
+        flash("Backup file not found or invalid path.", "danger")
+        return redirect(url_for('backups'))
+    return _flask_send_file(filepath, as_attachment=True, download_name=os.path.basename(filepath))
+
+
+@app.route('/backups/s3-list')
+@login_required
+def backups_s3_list():
+    """Lists restorable backups from the configured S3 / DigitalOcean Spaces bucket."""
+    ok, msg, items = list_s3_backups()
+    return jsonify({'success': ok, 'message': msg, 'items': items}), (200 if ok else 400)
+
+
+@app.route('/backups/ftp-list')
+@login_required
+def backups_ftp_list():
+    """Lists restorable backups from the configured Remote FTP / FTPS / SFTP server."""
+    ok, msg, items = list_ftp_backups()
+    return jsonify({'success': ok, 'message': msg, 'items': items}), (200 if ok else 400)
+
+
+@app.route('/backups/log')
+@login_required
+def backups_log():
+    """Returns the recent tail of /var/log/lite-cpanel-backup.log."""
+    return jsonify({'log': get_backup_log()})
 
 @app.route('/domains/logs/<domain>')
 @login_required
@@ -1917,7 +2261,11 @@ def _datetimeformat(ts):
     except Exception:
         return ''
 
-from filemanager_mgr import list_dir, read_file, write_file, create_folder, rename_entry, delete_entry, delete_entries, save_upload, compress_entries, decompress_entry, is_archive
+from filemanager_mgr import (
+    list_dir, list_subdirs, read_file, write_file, create_folder, rename_entry,
+    delete_entry, delete_entries, save_upload, compress_entries, decompress_entry,
+    copy_entries, move_entries, is_archive
+)
 
 @app.route('/filemanager', methods=['GET', 'POST'], strict_slashes=False)
 @login_required
@@ -1926,7 +2274,7 @@ def filemanager_route():
 
     if request.method == 'POST':
         action = request.form.get('action')
-        redirect_path = request.form.get('redirect_path', path)
+        redirect_path = request.form.get('redirect_path') or path
 
         if action == 'mkdir':
             ok, msg = create_folder(request.form.get('path', path), request.form.get('name', ''))
@@ -1954,6 +2302,24 @@ def filemanager_route():
             ok, msg = compress_entries(target_dir, names, archive_name, fmt)
             flash(msg, 'success' if ok else 'danger')
             return redirect(url_for('filemanager_route') + f'?path={quote(target_dir)}')
+
+        elif action == 'copy':
+            source_dir = request.form.get('source_dir') or path
+            names = request.form.getlist('names')
+            dest_dir = request.form.get('dest_dir', '')
+            overwrite = request.form.get('overwrite') == '1'
+            ok, msg = copy_entries(source_dir, names, dest_dir, overwrite=overwrite)
+            flash(msg, 'success' if ok else 'danger')
+            return redirect(url_for('filemanager_route') + f'?path={quote(redirect_path)}')
+
+        elif action == 'move':
+            source_dir = request.form.get('source_dir') or path
+            names = request.form.getlist('names')
+            dest_dir = request.form.get('dest_dir', '')
+            overwrite = request.form.get('overwrite') == '1'
+            ok, msg = move_entries(source_dir, names, dest_dir, overwrite=overwrite)
+            flash(msg, 'success' if ok else 'danger')
+            return redirect(url_for('filemanager_route') + f'?path={quote(redirect_path)}')
 
         elif action == 'extract':
             ok, msg = decompress_entry(request.form.get('path', ''), os.path.dirname(request.form.get('path', '')))
@@ -2004,6 +2370,16 @@ def filemanager_read():
     if err:
         return jsonify({'error': err})
     return jsonify({'content': content})
+
+@app.route('/filemanager/dirs')
+@login_required
+def filemanager_dirs():
+    from flask import jsonify
+    path = request.args.get('path') or '/'
+    data, err = list_subdirs(path)
+    if err:
+        return jsonify({'error': err}), 400
+    return jsonify(data)
 
 @app.route('/filemanager/download')
 @login_required
@@ -2270,6 +2646,559 @@ def git_webhook_api(token):
         'status': 'queued',
         'message': f"Deployment queued for {repo.get('name')}"
     }), 200
+
+
+# ==========================================
+# CLUSTER MANAGEMENT
+# ==========================================
+@app.route('/cluster', methods=['GET', 'POST'])
+@login_required
+def cluster():
+    import cluster_mgr
+    import s3_mgr
+
+    if request.method == 'POST':
+        action = (request.form.get('action') or '').strip()
+        if action == 'add_node':
+            auth_type = (request.form.get('auth_type') or 'migration_key').strip()
+            secret = request.form.get('ssh_password', '') if auth_type == 'password' else (
+                request.form.get('custom_key', '') if auth_type == 'custom_key' else ''
+            )
+            ok, msg = cluster_mgr.add_node(
+                name=request.form.get('name'),
+                host=request.form.get('host'),
+                ssh_port=request.form.get('ssh_port', 22),
+                ssh_user=request.form.get('ssh_user', 'root'),
+                panel_port=request.form.get('panel_port', 2083),
+                auth_type=auth_type,
+                secret=secret,
+                tags=request.form.get('tags', ''),
+            )
+            flash(msg, 'success' if ok else 'danger')
+        elif action == 'edit_node':
+            auth_type = (request.form.get('auth_type') or 'migration_key').strip()
+            secret = request.form.get('ssh_password', '') if auth_type == 'password' else (
+                request.form.get('custom_key', '') if auth_type == 'custom_key' else ''
+            )
+            ok, msg = cluster_mgr.update_node(
+                node_id=request.form.get('node_id'),
+                name=request.form.get('name'),
+                host=request.form.get('host'),
+                ssh_port=request.form.get('ssh_port', 22),
+                ssh_user=request.form.get('ssh_user', 'root'),
+                panel_port=request.form.get('panel_port', 2083),
+                auth_type=auth_type,
+                secret=secret,
+                tags=request.form.get('tags', ''),
+            )
+            flash(msg, 'success' if ok else 'danger')
+        elif action == 'delete_node':
+            ok, msg = cluster_mgr.delete_node(request.form.get('node_id'))
+            flash(msg, 'success' if ok else 'danger')
+        elif action == 'add_s3':
+            ok, msg = s3_mgr.add_storage(
+                name=request.form.get('name'),
+                provider=request.form.get('provider', 'custom'),
+                endpoint_url=request.form.get('endpoint_url', ''),
+                region=request.form.get('region', ''),
+                bucket=request.form.get('bucket', ''),
+                base_prefix=request.form.get('base_prefix', ''),
+                access_key=request.form.get('access_key', ''),
+                secret_key=request.form.get('secret_key', ''),
+                tags=request.form.get('tags', ''),
+            )
+            flash(msg, 'success' if ok else 'danger')
+        elif action == 'edit_s3':
+            ok, msg = s3_mgr.update_storage(
+                storage_id=request.form.get('storage_id'),
+                name=request.form.get('name'),
+                provider=request.form.get('provider', 'custom'),
+                endpoint_url=request.form.get('endpoint_url', ''),
+                region=request.form.get('region', ''),
+                bucket=request.form.get('bucket', ''),
+                base_prefix=request.form.get('base_prefix', ''),
+                access_key=request.form.get('access_key', ''),
+                secret_key=request.form.get('secret_key', ''),
+                tags=request.form.get('tags', ''),
+            )
+            flash(msg, 'success' if ok else 'danger')
+        elif action == 'delete_s3':
+            ok, msg = s3_mgr.delete_storage(request.form.get('storage_id'))
+            flash(msg, 'success' if ok else 'danger')
+        return redirect(url_for('cluster'))
+
+    local_metrics, nodes, fleet_summary = cluster_mgr.get_fleet_overview()
+    s3_storages = s3_mgr.list_storages()
+    _, pubkey_path = cluster_mgr.get_migration_pubkey_info()
+    pubkey_text = ''
+    if os.path.isfile(pubkey_path):
+        try:
+            with open(pubkey_path, 'r', encoding='utf-8') as f:
+                pubkey_text = f.read().strip()
+        except OSError:
+            pass
+
+    return render_template(
+        'cluster.html',
+        local_metrics=local_metrics,
+        nodes=nodes,
+        s3_storages=s3_storages,
+        s3_providers=s3_mgr.S3_PROVIDERS,
+        pubkey_text=pubkey_text,
+        fleet_summary=fleet_summary,
+    )
+
+
+@app.route('/api/cluster/s3/check', methods=['POST'])
+@login_required
+def api_cluster_s3_check():
+    import s3_mgr
+    payload = request.get_json(silent=True) if request.is_json else request.form
+    storage_id = (payload or {}).get('storage_id')
+    ok, err, stats = s3_mgr.check_storage_health(storage_id)
+    return jsonify({'success': ok, 'error': err, 'stats': stats}), (200 if ok else 400)
+
+
+@app.route('/cluster/s3/<storage_id>')
+@login_required
+def cluster_s3_browser(storage_id):
+    import s3_mgr
+    storage = s3_mgr.get_storage_public(storage_id)
+    if not storage:
+        flash('Object storage profile not found.', 'danger')
+        return redirect(url_for('cluster'))
+    req_bucket = (request.args.get('bucket') or storage.get('bucket') or '').strip()
+    req_prefix = (request.args.get('prefix') or storage.get('base_prefix') or '').strip().strip('/')
+    return render_template(
+        'cluster_s3.html',
+        storage=storage,
+        initial_bucket=req_bucket,
+        initial_prefix=(req_prefix + '/') if req_prefix else '',
+    )
+
+
+@app.route('/api/cluster/s3/<storage_id>/list')
+@login_required
+def api_cluster_s3_list(storage_id):
+    import s3_mgr
+    bucket = request.args.get('bucket', '')
+    prefix = request.args.get('prefix', '')
+    search = request.args.get('search', '')
+    token = request.args.get('token', '')
+    ok, msg, data = s3_mgr.list_objects(storage_id, bucket=bucket, prefix=prefix, search=search, continuation_token=token)
+    return jsonify({'success': ok, 'message': msg, 'data': data}), (200 if ok else 400)
+
+
+@app.route('/api/cluster/s3/<storage_id>/upload', methods=['POST'])
+@login_required
+def api_cluster_s3_upload(storage_id):
+    import s3_mgr
+    bucket = request.form.get('bucket', '')
+    prefix = request.form.get('prefix', '')
+    files = request.files.getlist('files')
+    if not files:
+        f = request.files.get('file')
+        if f:
+            files = [f]
+    if not files:
+        return jsonify({'success': False, 'message': 'No files selected for upload.'}), 400
+
+    uploaded = 0
+    errors = []
+    for f in files:
+        if not f or not f.filename:
+            continue
+        ok, msg = s3_mgr.upload_fileobj(storage_id, bucket, prefix, f.filename, f.stream)
+        if ok:
+            uploaded += 1
+        else:
+            errors.append(msg)
+    if errors and not uploaded:
+        return jsonify({'success': False, 'message': errors[0]}), 400
+    msg = f"Uploaded {uploaded} file(s)." + (f" Warnings: {'; '.join(errors)}" if errors else '')
+    return jsonify({'success': True, 'message': msg})
+
+
+@app.route('/api/cluster/s3/<storage_id>/folder', methods=['POST'])
+@login_required
+def api_cluster_s3_folder(storage_id):
+    import s3_mgr
+    data = request.get_json(silent=True) or request.form
+    ok, msg = s3_mgr.create_folder(storage_id, data.get('bucket', ''), data.get('prefix', ''))
+    return jsonify({'success': ok, 'message': msg}), (200 if ok else 400)
+
+
+@app.route('/api/cluster/s3/<storage_id>/text', methods=['GET', 'POST'])
+@login_required
+def api_cluster_s3_text(storage_id):
+    import s3_mgr
+    if request.method == 'GET':
+        bucket = request.args.get('bucket', '')
+        key = request.args.get('key', '')
+        ok, msg, content = s3_mgr.read_text_object(storage_id, bucket, key)
+        return jsonify({'success': ok, 'message': msg, 'content': content}), (200 if ok else 400)
+    data = request.get_json(silent=True) or request.form
+    ok, msg = s3_mgr.write_text_object(storage_id, data.get('bucket', ''), data.get('key', ''), data.get('content', ''))
+    return jsonify({'success': ok, 'message': msg}), (200 if ok else 400)
+
+
+@app.route('/cluster/s3/<storage_id>/download')
+@login_required
+def cluster_s3_download(storage_id):
+    import s3_mgr
+    bucket = request.args.get('bucket', '')
+    key = request.args.get('key', '')
+    try:
+        body, ctype, clen, filename = s3_mgr.open_object_stream(storage_id, bucket, key)
+    except Exception as exc:
+        flash(f'Download failed: {exc}', 'danger')
+        return redirect(url_for('cluster_s3_browser', storage_id=storage_id, bucket=bucket))
+
+    def _gen():
+        try:
+            for chunk in body.iter_chunks(chunk_size=256 * 1024):
+                yield chunk
+        finally:
+            body.close()
+
+    headers = {'Content-Disposition': f'attachment; filename="{filename}"'}
+    if clen is not None:
+        headers['Content-Length'] = str(clen)
+    return Response(stream_with_context(_gen()), mimetype=ctype, headers=headers)
+
+
+@app.route('/api/cluster/s3/<storage_id>/presign', methods=['POST'])
+@login_required
+def api_cluster_s3_presign(storage_id):
+    import s3_mgr
+    data = request.get_json(silent=True) or request.form
+    ok, msg, url = s3_mgr.generate_presigned_url(
+        storage_id,
+        data.get('bucket', ''),
+        data.get('key', ''),
+        expires_in=data.get('expires_in', 3600),
+    )
+    return jsonify({'success': ok, 'message': msg, 'url': url}), (200 if ok else 400)
+
+
+@app.route('/api/cluster/s3/<storage_id>/rename', methods=['POST'])
+@login_required
+def api_cluster_s3_rename(storage_id):
+    import s3_mgr
+    data = request.get_json(silent=True) or request.form
+    move = str(data.get('move', 'true')).strip().lower() in ('1', 'true', 'yes')
+    ok, msg = s3_mgr.copy_or_move_object(storage_id, data.get('bucket', ''), data.get('src_key', ''), data.get('dst_key', ''), move=move)
+    return jsonify({'success': ok, 'message': msg}), (200 if ok else 400)
+
+
+@app.route('/api/cluster/s3/<storage_id>/delete', methods=['POST'])
+@login_required
+def api_cluster_s3_delete(storage_id):
+    import s3_mgr
+    data = request.get_json(silent=True) or {}
+    ok, msg = s3_mgr.delete_objects(
+        storage_id,
+        data.get('bucket', ''),
+        keys=data.get('keys') or [],
+        prefixes=data.get('prefixes') or [],
+    )
+    return jsonify({'success': ok, 'message': msg}), (200 if ok else 400)
+
+
+@app.route('/api/cluster/s3/<storage_id>/acl', methods=['POST'])
+@login_required
+def api_cluster_s3_acl(storage_id):
+    import s3_mgr
+    data = request.get_json(silent=True) or request.form
+    ok, msg = s3_mgr.set_object_acl(storage_id, data.get('bucket', ''), data.get('key', ''), data.get('acl', 'private'))
+    return jsonify({'success': ok, 'message': msg}), (200 if ok else 400)
+
+
+@app.route('/api/cluster/s3/<storage_id>/bucket', methods=['POST'])
+@login_required
+def api_cluster_s3_create_bucket(storage_id):
+    import s3_mgr
+    data = request.get_json(silent=True) or request.form
+    ok, msg = s3_mgr.create_bucket(storage_id, data.get('bucket', ''))
+    return jsonify({'success': ok, 'message': msg}), (200 if ok else 400)
+
+
+@app.route('/api/cluster/s3/<storage_id>/server-sync', methods=['POST'])
+@login_required
+def api_cluster_s3_server_sync(storage_id):
+    import s3_mgr
+    data = request.get_json(silent=True) or request.form
+    ok, msg = s3_mgr.sync_server_and_s3(
+        storage_id,
+        data.get('bucket', ''),
+        data.get('direction', 'push'),
+        data.get('server_path', ''),
+        data.get('s3_target', ''),
+    )
+    return jsonify({'success': ok, 'message': msg}), (200 if ok else 400)
+
+
+@app.route('/api/cluster/check', methods=['POST'])
+@login_required
+def api_cluster_check():
+    import cluster_mgr
+    node_id = (request.json or {}).get('node_id') if request.is_json else request.form.get('node_id')
+    ok, err, metrics = cluster_mgr.check_node_health(node_id)
+    return jsonify({'success': ok, 'error': err, 'metrics': metrics}), (200 if ok else 502)
+
+
+@app.route('/api/cluster/updates', methods=['POST'])
+@login_required
+def api_cluster_updates():
+    import cluster_mgr
+    payload = request.get_json(silent=True) if request.is_json else request.form
+    node_id = (payload or {}).get('node_id')
+    refresh = str((payload or {}).get('refresh', '')).strip().lower() in ('1', 'true', 'yes')
+    ok, err, data = cluster_mgr.get_node_apt_updates(node_id, refresh_apt=refresh)
+    return jsonify({'success': ok, 'error': err, 'data': data}), (200 if ok else 502)
+
+
+@app.route('/api/cluster/action', methods=['POST'])
+@login_required
+def api_cluster_action():
+    import cluster_mgr
+    payload = request.get_json(silent=True) if request.is_json else request.form
+    node_id = (payload or {}).get('node_id')
+    action = (payload or {}).get('action')
+    ok, msg = cluster_mgr.run_node_action(node_id, action)
+    return jsonify({'success': ok, 'message': msg}), (200 if ok else 400)
+
+
+# ==========================================
+# SERVER-TO-SERVER MIGRATION
+# ==========================================
+def _mig_parse_bool(val, default=False):
+    if val is None:
+        return default
+    if isinstance(val, bool):
+        return val
+    return str(val).strip().lower() in ('1', 'true', 'yes', 'on')
+
+
+def _mig_extract_options(src):
+    return {
+        'conflict_mode': 'overwrite' if src.get('conflict_mode') == 'overwrite' else 'skip',
+        'rewrite_ip': _mig_parse_bool(src.get('rewrite_ip'), True),
+        'new_ip': (src.get('new_ip') or '').strip(),
+        'transfer_files': _mig_parse_bool(src.get('transfer_files'), True),
+        'exclude_node_modules': _mig_parse_bool(src.get('exclude_node_modules'), False),
+        'transfer_mysql': _mig_parse_bool(src.get('transfer_mysql'), True),
+        'transfer_mongodb': _mig_parse_bool(src.get('transfer_mongodb'), True),
+        'transfer_ssl': _mig_parse_bool(src.get('transfer_ssl'), True),
+        'transfer_ftp': _mig_parse_bool(src.get('transfer_ftp'), True),
+        'transfer_cron': _mig_parse_bool(src.get('transfer_cron'), True),
+        'transfer_cicd': _mig_parse_bool(src.get('transfer_cicd'), True),
+        'include_backup_config': _mig_parse_bool(src.get('include_backup_config'), False),
+        'include_csf': _mig_parse_bool(src.get('include_csf'), False),
+    }
+
+
+@app.route('/migration', methods=['GET'])
+@login_required
+def migration():
+    import migration_mgr
+    ok, pub_key, _ = migration_mgr.get_or_create_migration_ssh_key()
+    local_inv = migration_mgr.get_local_inventory()
+    bundles = migration_mgr.list_migration_bundles()
+    return render_template(
+        'migration.html',
+        migration_pubkey=pub_key if ok else '',
+        local_inv=local_inv,
+        bundles=bundles,
+    )
+
+
+@app.route('/migration/ssh-key', methods=['POST'])
+@login_required
+def migration_ssh_key():
+    import migration_mgr
+    data = request.get_json(silent=True) or request.form
+    regen = _mig_parse_bool(data.get('regenerate'), False)
+    ok, pub_key, msg = migration_mgr.get_or_create_migration_ssh_key(regenerate=regen)
+    return jsonify({'success': ok, 'public_key': pub_key, 'message': msg}), (200 if ok else 500)
+
+
+@app.route('/migration/scan', methods=['POST'])
+@login_required
+def migration_scan():
+    import migration_mgr
+    data = request.get_json(silent=True) or request.form
+    ok, scan_data, msg = migration_mgr.scan_remote_server(
+        host=data.get('host', ''),
+        port=data.get('port', 22),
+        ssh_user=data.get('ssh_user', 'root'),
+        auth_mode=data.get('auth_mode', 'password'),
+        password=data.get('password', ''),
+        private_key=data.get('private_key', ''),
+        reset_host_key=_mig_parse_bool(data.get('reset_host_key'), False),
+    )
+    if not ok:
+        return jsonify({'success': False, 'message': msg}), 400
+    return jsonify({'success': True, 'message': msg, 'data': scan_data})
+
+
+@app.route('/migration/start', methods=['POST'])
+@login_required
+def migration_start():
+    import migration_mgr
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'success': False, 'message': 'Invalid JSON payload.'}), 400
+
+    ssh_params = {
+        'host': data.get('host', ''),
+        'port': data.get('port', 22),
+        'ssh_user': data.get('ssh_user', 'root'),
+        'auth_mode': data.get('auth_mode', 'password'),
+        'password': data.get('password', ''),
+        'private_key': data.get('private_key', ''),
+    }
+    selection = {
+        'domains': data.get('domains') or [],
+        'databases': data.get('databases') or [],
+        'mongodb': data.get('mongodb') or [],
+    }
+    options = _mig_extract_options(data.get('options') or {})
+    reset_host_key = _mig_parse_bool(data.get('reset_host_key'), False)
+
+    ok, job_id, msg = migration_mgr.start_ssh_migration_job(
+        ssh_params, selection, options, reset_host_key=reset_host_key
+    )
+    if not ok:
+        return jsonify({'success': False, 'message': msg}), 400
+    return jsonify({'success': True, 'job_id': job_id, 'message': msg})
+
+
+@app.route('/migration/export-bundle', methods=['POST'])
+@login_required
+def migration_export_bundle():
+    import migration_mgr
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'success': False, 'message': 'Invalid JSON payload.'}), 400
+    selection = {
+        'domains': data.get('domains') or [],
+        'databases': data.get('databases') or [],
+        'mongodb': data.get('mongodb') or [],
+    }
+    options = _mig_extract_options(data.get('options') or {})
+    ok, job_id, msg = migration_mgr.start_bundle_export_job(selection, options)
+    if not ok:
+        return jsonify({'success': False, 'message': msg}), 400
+    return jsonify({'success': True, 'job_id': job_id, 'message': msg})
+
+
+@app.route('/migration/inspect-bundle', methods=['POST'])
+@login_required
+def migration_inspect_bundle():
+    import migration_mgr
+    from werkzeug.utils import secure_filename
+
+    filename = (request.form.get('filename') or '').strip()
+    if filename:
+        bundle_path = migration_mgr.resolve_bundle_path(filename)
+        if not bundle_path or not os.path.isfile(bundle_path):
+            return jsonify({'success': False, 'message': 'Selected migration bundle not found.'}), 404
+        ok, info, msg = migration_mgr.inspect_bundle_manifest(bundle_path)
+        return jsonify({'success': ok, 'data': info, 'message': msg}), (200 if ok else 400)
+
+    upload = request.files.get('bundle_file')
+    if not upload or not upload.filename:
+        return jsonify({'success': False, 'message': 'Please select a bundle or upload a .tar.gz file.'}), 400
+    safe_name = secure_filename(upload.filename)
+    if not (safe_name.endswith('.tar.gz') or safe_name.endswith('.tgz')):
+        return jsonify({'success': False, 'message': 'Only .tar.gz or .tgz migration archives are supported.'}), 400
+
+    staging_dir = os.path.join(migration_mgr.MIGRATION_DATA_DIR, 'tmp_uploads')
+    os.makedirs(staging_dir, mode=0o700, exist_ok=True)
+    tmp_path = os.path.join(staging_dir, f"inspect_{_uuid_mod.uuid4().hex[:8]}_{safe_name}")
+    try:
+        upload.save(tmp_path)
+        ok, info, msg = migration_mgr.inspect_bundle_manifest(tmp_path)
+        return jsonify({'success': ok, 'data': info, 'message': msg}), (200 if ok else 400)
+    finally:
+        if os.path.exists(tmp_path):
+            os.remove(tmp_path)
+
+
+@app.route('/migration/import-bundle', methods=['POST'])
+@login_required
+def migration_import_bundle():
+    import migration_mgr
+    from werkzeug.utils import secure_filename
+
+    source_type = (request.form.get('source_type') or 'local').strip()
+    options = _mig_extract_options(request.form)
+
+    if source_type == 'upload':
+        upload = request.files.get('bundle_file')
+        if not upload or not upload.filename:
+            return jsonify({'success': False, 'message': 'Please select a .tar.gz migration bundle to upload.'}), 400
+        safe_name = secure_filename(upload.filename)
+        if not (safe_name.endswith('.tar.gz') or safe_name.endswith('.tgz')):
+            return jsonify({'success': False, 'message': 'Only .tar.gz or .tgz migration archives are supported.'}), 400
+        staging_dir = os.path.join(migration_mgr.MIGRATION_DATA_DIR, 'tmp_uploads')
+        os.makedirs(staging_dir, mode=0o700, exist_ok=True)
+        bundle_path = os.path.join(staging_dir, f"import_{_uuid_mod.uuid4().hex[:8]}_{safe_name}")
+        upload.save(bundle_path)
+        cleanup_source = True
+    else:
+        filename = (request.form.get('filename') or '').strip()
+        bundle_path = migration_mgr.resolve_bundle_path(filename)
+        if not bundle_path or not os.path.isfile(bundle_path):
+            return jsonify({'success': False, 'message': 'Selected migration bundle not found.'}), 404
+        cleanup_source = False
+
+    ok, job_id, msg = migration_mgr.start_bundle_import_job(bundle_path, options, cleanup_source=cleanup_source)
+    if not ok:
+        if cleanup_source and os.path.exists(bundle_path):
+            os.remove(bundle_path)
+        return jsonify({'success': False, 'message': msg}), 400
+    return jsonify({'success': True, 'job_id': job_id, 'message': msg})
+
+
+@app.route('/migration/download/<filename>', methods=['GET'])
+@login_required
+def migration_download_bundle(filename):
+    import migration_mgr
+    path = migration_mgr.resolve_bundle_path(filename)
+    if not path or not os.path.isfile(path):
+        flash('Migration bundle not found.', 'danger')
+        return redirect(url_for('migration'))
+    return _flask_send_file(path, as_attachment=True, download_name=os.path.basename(path))
+
+
+@app.route('/migration/delete-bundle', methods=['POST'])
+@login_required
+def migration_delete_bundle():
+    import migration_mgr
+    filename = (request.form.get('filename') or '').strip()
+    ok, msg = migration_mgr.delete_migration_bundle(filename)
+    flash(msg, 'success' if ok else 'danger')
+    return redirect(url_for('migration'))
+
+
+@app.route('/migration/job-status/<job_id>', methods=['GET'])
+@login_required
+def migration_job_status(job_id):
+    import migration_mgr
+    job = migration_mgr.get_job_status(job_id)
+    if not job:
+        return jsonify({'success': False, 'message': 'Migration job not found.'}), 404
+    return jsonify({'success': True, 'job': job})
+
+
+@app.route('/migration/log', methods=['GET'])
+@login_required
+def migration_log():
+    import migration_mgr
+    return jsonify({'success': True, 'log': migration_mgr.get_migration_log_tail()})
+
 
 if __name__ == '__main__':
     # Run on all interfaces, port 2083
