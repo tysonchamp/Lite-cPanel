@@ -29,6 +29,12 @@ ALLOWED_REMOTE_ACTIONS = {
         "[ -f \"$s\" ] && systemctl restart \"$(basename \"$s\")\"; done; true"
     ),
     "apt_update": "DEBIAN_FRONTEND=noninteractive apt-get update -qq",
+    "apt_upgrade": (
+        "DEBIAN_FRONTEND=noninteractive apt-get update -qq && "
+        "DEBIAN_FRONTEND=noninteractive apt-get -y "
+        "-o Dpkg::Options::='--force-confdef' -o Dpkg::Options::='--force-confold' upgrade"
+    ),
+    "reboot_server": "nohup sh -c 'sleep 2 && systemctl reboot' >/dev/null 2>&1 &",
 }
 
 
@@ -191,6 +197,62 @@ def add_node(name, host, ssh_port=22, ssh_user="root", panel_port=2083, auth_typ
     return True, f"Node '{clean_name}' ({clean_host}) added to cluster."
 
 
+def update_node(node_id, name, host, ssh_port=22, ssh_user="root", panel_port=2083, auth_type="migration_key", secret="", tags=""):
+    """Update an existing cluster node's connection details while preserving secrets if omitted."""
+    existing = _get_node_raw(node_id)
+    if not existing:
+        return False, "Node not found."
+
+    clean_name = str(name or "").strip()[:80]
+    clean_host = str(host or "").strip()
+    clean_user = str(ssh_user or "root").strip()
+    if not clean_name:
+        return False, "Node name is required."
+    if not _SAFE_HOST_RE.match(clean_host) or clean_host.startswith("-"):
+        return False, "Invalid hostname or IP address."
+    if not _SAFE_USER_RE.match(clean_user):
+        return False, "Invalid SSH username."
+    try:
+        s_port = int(ssh_port)
+        p_port = int(panel_port)
+        if not (1 <= s_port <= 65535) or not (1 <= p_port <= 65535):
+            raise ValueError()
+    except (TypeError, ValueError):
+        return False, "SSH and Panel ports must be between 1 and 65535."
+
+    auth = str(auth_type or "migration_key").strip().lower()
+    if auth not in ("migration_key", "custom_key", "password"):
+        return False, "Invalid SSH authentication type."
+
+    if auth == "migration_key":
+        enc_secret = ""
+    elif secret:
+        try:
+            enc_secret = _encrypt_secret(secret)
+        except RuntimeError as e:
+            return False, str(e)
+    elif existing.get("auth_type") == auth and existing.get("encrypted_secret"):
+        enc_secret = existing["encrypted_secret"]
+    else:
+        return False, "SSH password or custom private key is required when switching auth type."
+
+    with _LOCK:
+        conn = _db_conn()
+        try:
+            conn.execute(
+                """
+                UPDATE cluster_nodes
+                SET name=?, host=?, ssh_port=?, ssh_user=?, panel_port=?, auth_type=?, encrypted_secret=?, tags=?
+                WHERE id=?
+                """,
+                (clean_name, clean_host, s_port, clean_user, p_port, auth, enc_secret, str(tags or "").strip()[:120], str(node_id).strip()),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+    return True, f"Node '{clean_name}' ({clean_host}) updated."
+
+
 def delete_node(node_id):
     with _LOCK:
         conn = _db_conn()
@@ -281,7 +343,7 @@ def _run_ssh_command(node, remote_cmd, timeout=20):
 
 _REMOTE_PROBE_PY = (
     "python3 -c \""
-    "import json, os, platform, shutil, sqlite3, subprocess; "
+    "import json, os, platform, re, shutil, subprocess; "
     "out = {'os': platform.system() + ' ' + platform.release(), 'kernel': platform.release(), 'uptime': '', 'load': [round(x,2) for x in os.getloadavg()]}; "
     "p = '/etc/os-release'; "
     "lines = open(p).read().splitlines() if os.path.isfile(p) else []; "
@@ -301,7 +363,6 @@ _REMOTE_PROBE_PY = (
     "vhosts = set(); "
     "skip = {'default','000-default.conf','default-ssl.conf','default-modsecurity.conf'}; "
     "[vhosts.add(fn[:-len('-le-ssl.conf')] if fn.endswith('-le-ssl.conf') else fn.replace('.conf','')) for d in ('/etc/nginx/sites-available','/etc/apache2/sites-available') if os.path.isdir(d) for fn in os.listdir(d) if fn not in skip]; "
-    "dbs = 0; "
     "pwf = '/var/lib/lite-cpanel/.passwords'; "
     "pw = [l.split(':',1)[1].strip() for l in open(pwf) if l.startswith('MySQL Root Password:')] if os.path.isfile(pwf) else []; "
     "mcli = shutil.which('mysql') or shutil.which('mariadb'); "
@@ -309,8 +370,11 @@ _REMOTE_PROBE_PY = (
     "mres = subprocess.run(mcmd, capture_output=True, text=True).stdout.splitlines() if mcmd else []; "
     "dbs = len([x for x in mres if x.strip() and x.strip() not in ('information_schema','performance_schema','mysql','sys','phpmyadmin')]); "
     "out['domains'] = len(vhosts); out['databases'] = dbs; "
-    "uc = '/var/lib/lite-cpanel/os_updates_cache.json'; "
-    "out['pending_updates'] = json.load(open(uc)).get('counts', {}).get('total', 0) if os.path.isfile(uc) else 0; "
+    "pend = 0; sec = 0; "
+    "apt_res = subprocess.run(['apt', '-qq', 'list', '--upgradable'], capture_output=True, text=True, env={**os.environ, 'LC_ALL': 'C'}) if shutil.which('apt') else None; "
+    "apt_lines = [l for l in (apt_res.stdout.splitlines() if apt_res and apt_res.returncode == 0 else []) if '[upgradable' in l]; "
+    "pend = len(apt_lines); sec = len([l for l in apt_lines if '-security' in l.lower()]); "
+    "out['pending_updates'] = pend; out['security_updates'] = sec; "
     "print(json.dumps(out))\""
 )
 
@@ -347,6 +411,64 @@ def check_node_health(node_id):
     return (status == "online"), ("" if status == "online" else err_msg), metrics
 
 
+_REMOTE_APT_LIST_PY = (
+    "python3 -c \""
+    "import json, os, re, shutil, subprocess; "
+    "env = {**os.environ, 'LC_ALL': 'C', 'DEBIAN_FRONTEND': 'noninteractive'}; "
+    "upd_err = ''; "
+    "run_upd = __RUN_UPD__; "
+    "u = subprocess.run(['apt-get', 'update', '-qq'], capture_output=True, text=True, env=env, timeout=120) if (run_upd and shutil.which('apt-get')) else None; "
+    "upd_err = (u.stderr or u.stdout or '').strip() if (u and u.returncode != 0) else ''; "
+    "pkgs = []; "
+    "res = subprocess.run(['apt', '-qq', 'list', '--upgradable'], capture_output=True, text=True, env=env, timeout=45) if shutil.which('apt') else None; "
+    "rx = re.compile(r'^([^\\s/]+)/(\\S+)\\s+(\\S+)\\s+(\\S+)\\s+\\[upgradable from:\\s*([^\\]]+)\\]'); "
+    "[pkgs.append({'name': m.group(1), 'repo': m.group(2), 'new_ver': m.group(3), 'cur_ver': m.group(5), 'is_security': ('-security' in m.group(2).lower())}) for ln in (res.stdout.splitlines() if res and res.returncode == 0 else []) for m in [rx.match(ln.strip())] if m]; "
+    "print(json.dumps({'packages': pkgs, 'total': len(pkgs), 'security': sum(1 for p in pkgs if p['is_security']), 'reboot_required': os.path.exists('/var/run/reboot-required'), 'update_error': upd_err}))\""
+)
+
+
+def get_node_apt_updates(node_id, refresh_apt=False):
+    """Fetch upgradable APT package details from a remote cluster node."""
+    node = _get_node_raw(node_id)
+    if not node:
+        return False, "Node not found.", {}
+
+    script = _REMOTE_APT_LIST_PY.replace("__RUN_UPD__", "True" if refresh_apt else "False")
+    timeout = 140 if refresh_apt else 45
+    ok, stdout, stderr = _run_ssh_command(node, script, timeout=timeout)
+    if not ok or not stdout.strip():
+        return False, stderr or "Failed to query APT updates on remote node.", {}
+
+    try:
+        data = json.loads(stdout.strip().splitlines()[-1])
+    except ValueError:
+        return False, "Invalid APT response from remote node.", {}
+
+    # Sync cached counts into cluster.db so Fleet cards and node rows reflect fresh numbers
+    with _LOCK:
+        conn = _db_conn()
+        try:
+            row = conn.execute("SELECT last_metrics_json FROM cluster_nodes WHERE id=?", (node_id,)).fetchone()
+            metrics = {}
+            if row and row["last_metrics_json"]:
+                try:
+                    metrics = json.loads(row["last_metrics_json"])
+                except ValueError:
+                    metrics = {}
+            metrics["pending_updates"] = int(data.get("total", 0))
+            metrics["security_updates"] = int(data.get("security", 0))
+            metrics["reboot_required"] = bool(data.get("reboot_required", False))
+            conn.execute(
+                "UPDATE cluster_nodes SET last_status='online', last_error='', last_metrics_json=?, last_checked=? WHERE id=?",
+                (json.dumps(metrics), time.time(), node_id),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+    return True, "", data
+
+
 def run_node_action(node_id, action):
     if action not in ALLOWED_REMOTE_ACTIONS:
         return False, "Action is not allowed."
@@ -354,10 +476,13 @@ def run_node_action(node_id, action):
     if not node:
         return False, "Node not found."
     cmd = ALLOWED_REMOTE_ACTIONS[action]
-    ok, stdout, stderr = _run_ssh_command(node, cmd, timeout=45)
+    timeout = 300 if action in ("apt_update", "apt_upgrade") else 45
+    ok, stdout, stderr = _run_ssh_command(node, cmd, timeout=timeout)
     if ok:
-        if action in ("restart_cpanel", "restart_nginx", "restart_apache2", "restart_mariadb", "restart_php_fpm"):
+        if action in ("restart_cpanel", "restart_nginx", "restart_apache2", "restart_mariadb", "restart_php_fpm", "apt_update", "apt_upgrade"):
             check_node_health(node_id)
+        if action == "reboot_server":
+            return True, f"Reboot command sent to {node['name']}. It will be back online shortly."
         return True, f"Action '{action}' completed on {node['name']}."
     return False, f"Action failed on {node['name']}: {stderr or stdout}"
 

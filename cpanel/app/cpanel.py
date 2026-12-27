@@ -2671,6 +2671,23 @@ def cluster():
                 tags=request.form.get('tags', ''),
             )
             flash(msg, 'success' if ok else 'danger')
+        elif action == 'edit_node':
+            auth_type = (request.form.get('auth_type') or 'migration_key').strip()
+            secret = request.form.get('ssh_password', '') if auth_type == 'password' else (
+                request.form.get('custom_key', '') if auth_type == 'custom_key' else ''
+            )
+            ok, msg = cluster_mgr.update_node(
+                node_id=request.form.get('node_id'),
+                name=request.form.get('name'),
+                host=request.form.get('host'),
+                ssh_port=request.form.get('ssh_port', 22),
+                ssh_user=request.form.get('ssh_user', 'root'),
+                panel_port=request.form.get('panel_port', 2083),
+                auth_type=auth_type,
+                secret=secret,
+                tags=request.form.get('tags', ''),
+            )
+            flash(msg, 'success' if ok else 'danger')
         elif action == 'delete_node':
             ok, msg = cluster_mgr.delete_node(request.form.get('node_id'))
             flash(msg, 'success' if ok else 'danger')
@@ -2702,6 +2719,17 @@ def api_cluster_check():
     node_id = (request.json or {}).get('node_id') if request.is_json else request.form.get('node_id')
     ok, err, metrics = cluster_mgr.check_node_health(node_id)
     return jsonify({'success': ok, 'error': err, 'metrics': metrics}), (200 if ok else 502)
+
+
+@app.route('/api/cluster/updates', methods=['POST'])
+@login_required
+def api_cluster_updates():
+    import cluster_mgr
+    payload = request.get_json(silent=True) if request.is_json else request.form
+    node_id = (payload or {}).get('node_id')
+    refresh = str((payload or {}).get('refresh', '')).strip().lower() in ('1', 'true', 'yes')
+    ok, err, data = cluster_mgr.get_node_apt_updates(node_id, refresh_apt=refresh)
+    return jsonify({'success': ok, 'error': err, 'data': data}), (200 if ok else 502)
 
 
 @app.route('/api/cluster/action', methods=['POST'])

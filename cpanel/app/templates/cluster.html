@@ -63,7 +63,7 @@
 <div class="card">
   <div class="card-header fw-bold"><i class="fas fa-network-wired me-2 text-primary"></i>Cluster Nodes</div>
   <div class="card-body p-0">
-    <div class="table-responsive">
+    <div class="table-responsive" style="overflow-y: visible;">
       <table class="table table-hover align-middle mb-0 small">
         <thead>
           <tr>
@@ -98,6 +98,11 @@
               <strong>{{ local_metrics.domains }}</strong> site(s) / <strong>{{ local_metrics.databases }}</strong> DB(s)
               {% if local_metrics.pending_updates > 0 %}
                 <div><a href="{{ url_for('server_updates') }}" class="badge bg-warning text-dark text-decoration-none">{{ local_metrics.pending_updates }} APT updates</a></div>
+              {% else %}
+                <div><a href="{{ url_for('server_updates') }}" class="badge bg-success-subtle text-success border text-decoration-none">Up to date</a></div>
+              {% endif %}
+              {% if local_metrics.reboot_required %}
+                <div><span class="badge bg-danger">Reboot required</span></div>
               {% endif %}
             </td>
             <td>
@@ -105,7 +110,10 @@
                 <span class="badge {% if st == 'active' %}bg-success{% else %}bg-secondary{% endif %} me-1 mb-1" style="font-size: 0.65rem;">{{ svc }}</span>
               {% endfor %}
             </td>
-            <td class="text-end pe-3">
+            <td class="text-end pe-3 text-nowrap">
+              <a href="{{ url_for('server_updates') }}" class="btn btn-sm btn-outline-warning py-0 px-2" title="OS Updates">
+                <i class="fas fa-box-open fa-xs"></i>
+              </a>
               <a href="{{ url_for('dashboard') }}" class="btn btn-sm btn-outline-primary py-0 px-2">Open</a>
             </td>
           </tr>
@@ -147,7 +155,14 @@
             <td class="node-counts-cell">
               {% if m %}
                 <strong>{{ m.domains or 0 }}</strong> site(s) / <strong>{{ m.databases or 0 }}</strong> DB(s)
-                {% if m.pending_updates %}<div><span class="badge bg-warning text-dark">{{ m.pending_updates }} APT updates</span></div>{% endif %}
+                {% if m.pending_updates %}
+                  <div><button type="button" class="btn btn-link p-0 text-decoration-none" onclick="openNodeUpdatesModal('{{ n.id }}', '{{ n.name|e }}', false)"><span class="badge bg-warning text-dark">{{ m.pending_updates }} APT updates</span></button></div>
+                {% else %}
+                  <div><button type="button" class="btn btn-link p-0 text-decoration-none" onclick="openNodeUpdatesModal('{{ n.id }}', '{{ n.name|e }}', false)"><span class="badge bg-success-subtle text-success border">Up to date</span></button></div>
+                {% endif %}
+                {% if m.reboot_required %}
+                  <div><span class="badge bg-danger">Reboot required</span></div>
+                {% endif %}
               {% else %}—{% endif %}
             </td>
             <td class="node-svc-cell">
@@ -156,27 +171,46 @@
               {% endfor %}
             </td>
             <td class="text-end pe-3 text-nowrap">
-              <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2" onclick="checkSingleNode('{{ n.id }}', this)" title="Check Health">
+              <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2" onclick="checkSingleNode('{{ n.id }}', this)" title="Check Health &amp; APT Status">
                 <i class="fas fa-sync-alt fa-xs"></i>
               </button>
+              <button type="button" class="btn btn-sm btn-outline-warning py-0 px-2" onclick="openNodeUpdatesModal('{{ n.id }}', '{{ n.name|e }}', false)" title="View / Install APT Updates">
+                <i class="fas fa-box-open fa-xs"></i>
+              </button>
+              <button type="button" class="btn btn-sm btn-outline-info py-0 px-2"
+                      title="Edit Server Details"
+                      data-id="{{ n.id }}"
+                      data-name="{{ n.name }}"
+                      data-host="{{ n.host }}"
+                      data-ssh-port="{{ n.ssh_port }}"
+                      data-ssh-user="{{ n.ssh_user }}"
+                      data-panel-port="{{ n.panel_port }}"
+                      data-auth-type="{{ n.auth_type }}"
+                      data-tags="{{ n.tags or '' }}"
+                      onclick="openEditNodeModal(this)">
+                <i class="fas fa-edit fa-xs"></i>
+              </button>
               <div class="btn-group">
-                <button type="button" class="btn btn-sm btn-outline-secondary dropdown-toggle py-0 px-2" data-bs-toggle="dropdown">Manage</button>
+                <button type="button" class="btn btn-sm btn-outline-secondary dropdown-toggle py-0 px-2" data-bs-toggle="dropdown" data-bs-popper-config='{"strategy":"fixed"}'>Manage</button>
                 <ul class="dropdown-menu dropdown-menu-end small">
-                  <li><button class="dropdown-item" onclick="runNodeAction('{{ n.id }}','restart_cpanel')">Restart cPanel</button></li>
-                  <li><button class="dropdown-item" onclick="runNodeAction('{{ n.id }}','restart_nginx')">Restart Nginx</button></li>
-                  <li><button class="dropdown-item" onclick="runNodeAction('{{ n.id }}','restart_apache2')">Restart Apache</button></li>
-                  <li><button class="dropdown-item" onclick="runNodeAction('{{ n.id }}','restart_mariadb')">Restart MariaDB</button></li>
-                  <li><button class="dropdown-item" onclick="runNodeAction('{{ n.id }}','restart_php_fpm')">Restart PHP-FPM</button></li>
+                  <li><button class="dropdown-item" onclick="runNodeAction('{{ n.id }}','restart_cpanel')"><i class="fas fa-redo me-2 text-primary"></i>Restart cPanel</button></li>
+                  <li><button class="dropdown-item" onclick="runNodeAction('{{ n.id }}','restart_nginx')"><i class="fas fa-redo me-2 text-success"></i>Restart Nginx</button></li>
+                  <li><button class="dropdown-item" onclick="runNodeAction('{{ n.id }}','restart_apache2')"><i class="fas fa-redo me-2 text-warning"></i>Restart Apache</button></li>
+                  <li><button class="dropdown-item" onclick="runNodeAction('{{ n.id }}','restart_mariadb')"><i class="fas fa-database me-2 text-info"></i>Restart MariaDB</button></li>
+                  <li><button class="dropdown-item" onclick="runNodeAction('{{ n.id }}','restart_php_fpm')"><i class="fab fa-php me-2 text-secondary"></i>Restart PHP-FPM</button></li>
                   <li><hr class="dropdown-divider"></li>
-                  <li><button class="dropdown-item" onclick="runNodeAction('{{ n.id }}','apt_update')">Run apt update</button></li>
-                  <li><a class="dropdown-item" href="http://{{ n.host }}:{{ n.panel_port }}" target="_blank" rel="noopener">Open Remote Panel &nearr;</a></li>
+                  <li><button class="dropdown-item" onclick="openNodeUpdatesModal('{{ n.id }}', '{{ n.name|e }}', true)"><i class="fas fa-sync me-2 text-primary"></i>Check APT Updates</button></li>
+                  <li><button class="dropdown-item" onclick="runNodeAction('{{ n.id }}','apt_upgrade')"><i class="fas fa-box-open me-2 text-warning"></i>Install All APT Updates</button></li>
+                  <li><button class="dropdown-item text-danger" onclick="runNodeAction('{{ n.id }}','reboot_server')"><i class="fas fa-power-off me-2"></i>Reboot Server</button></li>
+                  <li><hr class="dropdown-divider"></li>
+                  <li><a class="dropdown-item" href="http://{{ n.host }}:{{ n.panel_port }}" target="_blank" rel="noopener"><i class="fas fa-external-link-alt me-2"></i>Open Remote Panel &nearr;</a></li>
                 </ul>
               </div>
               <form method="POST" action="{{ url_for('cluster') }}" class="d-inline mb-0" onsubmit="return confirm('Remove node {{ n.name }} from cluster?');">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <input type="hidden" name="action" value="delete_node">
                 <input type="hidden" name="node_id" value="{{ n.id }}">
-                <button type="submit" class="btn btn-sm btn-outline-danger py-0 px-2"><i class="fas fa-trash fa-xs"></i></button>
+                <button type="submit" class="btn btn-sm btn-outline-danger py-0 px-2" title="Delete Node"><i class="fas fa-trash fa-xs"></i></button>
               </form>
             </td>
           </tr>
@@ -215,8 +249,8 @@
           </div>
           <div class="row g-2 mb-2">
             <div class="col-md-6">
-              <label class="form-label fw-semibold">Host / IP</label>
-              <input type="text" name="host" class="form-control form-control-sm font-monospace" placeholder="203.0.113.15" required>
+              <label class="form-label fw-semibold">Hostname or IP Address</label>
+              <input type="text" name="host" class="form-control form-control-sm font-monospace" placeholder="db1.example.com or 203.0.113.15" required>
             </div>
             <div class="col-md-3">
               <label class="form-label fw-semibold">SSH Port</label>
@@ -265,16 +299,231 @@
   </div>
 </div>
 
+<!-- Edit Node Modal -->
+<div class="modal fade" id="editNodeModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content">
+      <form method="POST" action="{{ url_for('cluster') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="action" value="edit_node">
+        <input type="hidden" name="node_id" id="editNodeId">
+        <div class="modal-header">
+          <h5 class="modal-title"><i class="fas fa-edit me-2 text-info"></i>Edit Cluster Node Details</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+        </div>
+        <div class="modal-body small">
+          <div class="row g-2 mb-2">
+            <div class="col-md-6">
+              <label class="form-label fw-semibold">Display Name</label>
+              <input type="text" name="name" id="editNodeName" class="form-control form-control-sm" required>
+            </div>
+            <div class="col-md-6">
+              <label class="form-label fw-semibold">Tags (optional)</label>
+              <input type="text" name="tags" id="editNodeTags" class="form-control form-control-sm">
+            </div>
+          </div>
+          <div class="row g-2 mb-2">
+            <div class="col-md-6">
+              <label class="form-label fw-semibold">Hostname or IP Address</label>
+              <input type="text" name="host" id="editNodeHost" class="form-control form-control-sm font-monospace" required>
+            </div>
+            <div class="col-md-3">
+              <label class="form-label fw-semibold">SSH Port</label>
+              <input type="number" name="ssh_port" id="editNodeSshPort" class="form-control form-control-sm" min="1" max="65535" required>
+            </div>
+            <div class="col-md-3">
+              <label class="form-label fw-semibold">Panel Port</label>
+              <input type="number" name="panel_port" id="editNodePanelPort" class="form-control form-control-sm" min="1" max="65535" required>
+            </div>
+          </div>
+          <div class="row g-2 mb-2">
+            <div class="col-md-5">
+              <label class="form-label fw-semibold">SSH User</label>
+              <input type="text" name="ssh_user" id="editNodeSshUser" class="form-control form-control-sm font-monospace" required>
+            </div>
+            <div class="col-md-7">
+              <label class="form-label fw-semibold">Authentication</label>
+              <select name="auth_type" id="editNodeAuthType" class="form-select form-select-sm" onchange="toggleEditClusterAuth(this.value)">
+                <option value="migration_key">Server Ed25519 Migration Key</option>
+                <option value="password">SSH Password (encrypted at rest)</option>
+                <option value="custom_key">Custom Private Key (encrypted)</option>
+              </select>
+            </div>
+          </div>
+          <div id="editClusterPwWrap" class="mb-2 d-none">
+            <label class="form-label fw-semibold">New SSH Password <span class="text-muted fw-normal">(leave blank to keep existing)</span></label>
+            <input type="password" name="ssh_password" class="form-control form-control-sm" autocomplete="new-password">
+          </div>
+          <div id="editClusterKeyWrap" class="mb-2 d-none">
+            <label class="form-label fw-semibold">New Private Key <span class="text-muted fw-normal">(leave blank to keep existing)</span></label>
+            <textarea name="custom_key" class="form-control form-control-sm font-monospace" rows="4"></textarea>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Cancel</button>
+          <button type="submit" class="btn btn-sm btn-primary">Save Changes</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<!-- Remote APT Updates Modal -->
+<div class="modal fade" id="clusterUpdatesModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-lg modal-dialog-scrollable">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title"><i class="fas fa-box-open me-2 text-warning"></i>Remote APT Updates &mdash; <span id="updNodeName">Node</span></h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <div id="updSummaryBar" class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+          <div id="updStatusBadges" class="small text-muted">Checking remote APT packages...</div>
+          <div class="d-flex flex-wrap gap-2">
+            <button type="button" class="btn btn-sm btn-outline-primary" id="updRefreshBtn" onclick="fetchNodeUpdates(true)">
+              <i class="fas fa-sync-alt me-1"></i> Run apt update
+            </button>
+            <button type="button" class="btn btn-sm btn-warning" id="updUpgradeBtn" onclick="upgradeCurrentNode()">
+              <i class="fas fa-arrow-circle-up me-1"></i> Install All Updates
+            </button>
+            <button type="button" class="btn btn-sm btn-outline-danger" id="updRebootBtn" onclick="rebootCurrentNode()">
+              <i class="fas fa-power-off me-1"></i> Reboot Server
+            </button>
+          </div>
+        </div>
+        <div id="updErrorAlert" class="alert alert-danger d-none small py-2"></div>
+        <div class="table-responsive border rounded">
+          <table class="table table-sm table-hover align-middle mb-0 small">
+            <thead class="bg-light">
+              <tr>
+                <th class="ps-3">Package</th>
+                <th>Repository</th>
+                <th>Current Version</th>
+                <th>New Version</th>
+              </tr>
+            </thead>
+            <tbody id="updPackagesBody">
+              <tr><td colspan="4" class="text-center py-4 text-muted">Loading...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
 <script>
 const CSRF_TOKEN = {{ csrf_token() | tojson }};
 const URL_CHECK = {{ url_for('api_cluster_check') | tojson }};
+const URL_UPDATES = {{ url_for('api_cluster_updates') | tojson }};
 const URL_ACTION = {{ url_for('api_cluster_action') | tojson }};
+let _activeUpdNodeId = null;
+let _activeUpdNodeName = '';
 
 function toggleClusterAuth(val) {
   document.getElementById('clusterPwWrap').classList.toggle('d-none', val !== 'password');
   document.getElementById('clusterKeyWrap').classList.toggle('d-none', val !== 'custom_key');
   const note = document.getElementById('clusterPubKeyNote');
   if (note) note.classList.toggle('d-none', val !== 'migration_key');
+}
+
+function toggleEditClusterAuth(val) {
+  document.getElementById('editClusterPwWrap').classList.toggle('d-none', val !== 'password');
+  document.getElementById('editClusterKeyWrap').classList.toggle('d-none', val !== 'custom_key');
+}
+
+function openEditNodeModal(btn) {
+  document.getElementById('editNodeId').value = btn.dataset.id || '';
+  document.getElementById('editNodeName').value = btn.dataset.name || '';
+  document.getElementById('editNodeHost').value = btn.dataset.host || '';
+  document.getElementById('editNodeSshPort').value = btn.dataset.sshPort || '22';
+  document.getElementById('editNodeSshUser').value = btn.dataset.sshUser || 'root';
+  document.getElementById('editNodePanelPort').value = btn.dataset.panelPort || '2083';
+  document.getElementById('editNodeTags').value = btn.dataset.tags || '';
+  const authSel = document.getElementById('editNodeAuthType');
+  authSel.value = btn.dataset.authType || 'migration_key';
+  toggleEditClusterAuth(authSel.value);
+  bootstrap.Modal.getOrCreateInstance(document.getElementById('editNodeModal')).show();
+}
+
+function openNodeUpdatesModal(nodeId, nodeName, runRefresh) {
+  _activeUpdNodeId = nodeId;
+  _activeUpdNodeName = nodeName || 'Node';
+  document.getElementById('updNodeName').textContent = _activeUpdNodeName;
+  bootstrap.Modal.getOrCreateInstance(document.getElementById('clusterUpdatesModal')).show();
+  fetchNodeUpdates(Boolean(runRefresh));
+}
+
+function escHtml(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+async function fetchNodeUpdates(runRefresh) {
+  if (!_activeUpdNodeId) return;
+  const tbody = document.getElementById('updPackagesBody');
+  const errEl = document.getElementById('updErrorAlert');
+  const badges = document.getElementById('updStatusBadges');
+  const btn = document.getElementById('updRefreshBtn');
+
+  errEl.classList.add('d-none');
+  btn.disabled = true;
+  badges.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>' + (runRefresh ? 'Running apt-get update on remote node...' : 'Reading remote upgradable packages...');
+  tbody.innerHTML = '<tr><td colspan="4" class="text-center py-4 text-muted">Querying node over SSH...</td></tr>';
+
+  try {
+    const res = await fetch(URL_UPDATES, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-CSRFToken': CSRF_TOKEN },
+      body: JSON.stringify({ node_id: _activeUpdNodeId, refresh: runRefresh })
+    });
+    const json = await res.json();
+    if (!res.ok || !json.success) {
+      errEl.textContent = json.error || 'Failed to inspect remote updates.';
+      errEl.classList.remove('d-none');
+      tbody.innerHTML = '<tr><td colspan="4" class="text-center py-3 text-muted">Unable to load updates.</td></tr>';
+      return;
+    }
+    const d = json.data || {};
+    const pkgs = d.packages || [];
+    let badgeHtml = `<span class="badge ${d.total ? 'bg-warning text-dark' : 'bg-success'} me-1">${d.total || 0} Update(s)</span>`;
+    if (d.security) badgeHtml += `<span class="badge bg-danger me-1">${d.security} Security</span>`;
+    if (d.reboot_required) badgeHtml += `<span class="badge bg-danger-subtle text-danger border">Reboot Required</span>`;
+    badges.innerHTML = badgeHtml;
+
+    if (d.update_error) {
+      errEl.textContent = 'apt-get update notice: ' + d.update_error;
+      errEl.classList.remove('d-none');
+    }
+
+    if (!pkgs.length) {
+      tbody.innerHTML = '<tr><td colspan="4" class="text-center py-4 text-success fw-semibold">All packages are up to date.</td></tr>';
+    } else {
+      tbody.innerHTML = pkgs.map(p => `
+        <tr>
+          <td class="ps-3 fw-semibold font-monospace">${escHtml(p.name)} ${p.is_security ? '<span class="badge bg-danger ms-1" style="font-size: 9px;">SECURITY</span>' : ''}</td>
+          <td class="text-muted">${escHtml(p.repo)}</td>
+          <td class="font-monospace text-muted">${escHtml(p.cur_ver)}</td>
+          <td class="font-monospace text-primary">${escHtml(p.new_ver)}</td>
+        </tr>
+      `).join('');
+    }
+  } catch (e) {
+    errEl.textContent = 'Error: ' + e.message;
+    errEl.classList.remove('d-none');
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function upgradeCurrentNode() {
+  if (!_activeUpdNodeId) return;
+  if (!confirm(`Install all pending APT updates on ${_activeUpdNodeName}?`)) return;
+  await runNodeAction(_activeUpdNodeId, 'apt_upgrade');
+}
+
+async function rebootCurrentNode() {
+  if (!_activeUpdNodeId) return;
+  await runNodeAction(_activeUpdNodeId, 'reboot_server');
 }
 
 async function checkSingleNode(nodeId, btn) {
@@ -315,7 +564,8 @@ async function checkAllRemoteNodes(btn) {
 }
 
 async function runNodeAction(nodeId, action) {
-  if (!confirm(`Run "${action}" on this remote server?`)) return;
+  const label = action === 'reboot_server' ? 'REBOOT this remote server now' : `run "${action}" on this remote server`;
+  if (!confirm(`Are you sure you want to ${label}?`)) return;
   try {
     const res = await fetch(URL_ACTION, {
       method: 'POST',
@@ -331,4 +581,3 @@ async function runNodeAction(nodeId, action) {
 }
 </script>
 {% endblock %}
-
