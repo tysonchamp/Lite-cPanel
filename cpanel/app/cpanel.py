@@ -1141,7 +1141,23 @@ def cron():
     cron_jobs = get_cron_jobs()
     return render_template('cron.html', cron_jobs=cron_jobs)
 
-from backup_mgr import get_backup_settings, save_backup_settings, trigger_manual_backup, get_local_backups, delete_local_backup, get_backup_schedule_presets, ALLOWED_BACKUP_CRONS
+import uuid as _uuid_mod
+from flask import send_file as _flask_send_file
+from backup_mgr import (
+    get_backup_settings,
+    save_backup_settings,
+    trigger_manual_backup,
+    get_local_backups,
+    delete_local_backup,
+    get_backup_schedule_presets,
+    ALLOWED_BACKUP_CRONS,
+    get_backup_log,
+    get_local_backup_filepath,
+    list_s3_backups,
+    list_ftp_backups,
+    start_restore_job,
+    get_restore_job_status,
+)
 
 @app.route('/backups', methods=['GET', 'POST'])
 @login_required
@@ -1158,23 +1174,35 @@ def backups():
                 except ValueError:
                     s3_retention_days = ''
 
+            try:
+                retention_days = max(1, int(request.form.get('retention_days') or 7))
+            except ValueError:
+                retention_days = 7
+
+            ftp_proto = (request.form.get('ftp_protocol') or 'ftp').strip().lower()
+            if ftp_proto not in ('ftp', 'ftps', 'sftp'):
+                ftp_proto = 'ftp'
+
             settings = {
+                'backup_mysql': request.form.get('backup_mysql') == 'yes',
+                'backup_files': request.form.get('backup_files') == 'yes',
                 'local_enabled': request.form.get('local_enabled') == 'yes',
                 'ftp_enabled': request.form.get('ftp_enabled') == 'yes',
-                'ftp_host': request.form.get('ftp_host', ''),
-                'ftp_port': request.form.get('ftp_port', '21'),
-                'ftp_user': request.form.get('ftp_user', ''),
+                'ftp_protocol': ftp_proto,
+                'ftp_host': request.form.get('ftp_host', '').strip(),
+                'ftp_port': request.form.get('ftp_port', '22' if ftp_proto == 'sftp' else '21').strip(),
+                'ftp_user': request.form.get('ftp_user', '').strip(),
                 'ftp_pass': request.form.get('ftp_pass', ''),
-                'ftp_path': request.form.get('ftp_path', '/'),
+                'ftp_path': request.form.get('ftp_path', '/').strip(),
                 's3_enabled': request.form.get('s3_enabled') == 'yes',
-                's3_endpoint': request.form.get('s3_endpoint', ''),
-                's3_access_key': request.form.get('s3_access_key', ''),
+                's3_endpoint': request.form.get('s3_endpoint', '').strip(),
+                's3_access_key': request.form.get('s3_access_key', '').strip(),
                 's3_secret_key': request.form.get('s3_secret_key', ''),
                 's3_bucket': request.form.get('s3_bucket', '').strip(),
                 's3_region': request.form.get('s3_region', '').strip(),
                 's3_path': request.form.get('s3_path', '').strip().strip('/'),
                 's3_retention_days': s3_retention_days,
-                'retention_days': max(1, int(request.form.get('retention_days') or 7)),
+                'retention_days': retention_days,
                 'schedule': request.form.get('schedule', '').strip()
             }
             success, msg = save_backup_settings(settings)
@@ -1188,6 +1216,7 @@ def backups():
             filename = request.form.get('filename')
             success, msg = delete_local_backup(filename)
             flash(msg, "success" if success else "danger")
+            return redirect(url_for('backups', tab='local'))
             
         return redirect(url_for('backups'))
 
@@ -1195,13 +1224,134 @@ def backups():
     local_backups = get_local_backups()
     schedule_presets = get_backup_schedule_presets()
     is_legacy_schedule = bool(settings.get('schedule')) and settings.get('schedule') not in ALLOWED_BACKUP_CRONS
+    active_tab = (request.args.get('tab') or 'settings').strip()
+    if active_tab not in ('settings', 'local', 'ftp', 's3'):
+        active_tab = 'settings'
     return render_template(
         'backups.html',
         settings=settings,
         local_backups=local_backups,
         schedule_presets=schedule_presets,
-        is_legacy_schedule=is_legacy_schedule
+        is_legacy_schedule=is_legacy_schedule,
+        active_tab=active_tab,
     )
+
+
+@app.route('/backups/restore', methods=['POST'])
+@login_required
+def backups_restore():
+    """Starts a background restore job from a local backup, S3 object, FTP/SFTP file, or uploaded file."""
+    wants_json = (
+        request.headers.get('X-Requested-With') == 'XMLHttpRequest'
+        or 'application/json' in (request.headers.get('Accept') or '')
+    )
+
+    source_type = (request.form.get('source_type') or 'local').strip()
+    backup_type = (request.form.get('backup_type') or '').strip()
+    target_name = (request.form.get('target_name') or '').strip()
+    clean_replace = request.form.get('clean_replace') in ('yes', '1', 'true', 'on')
+    create_missing = request.form.get('create_missing', 'yes') in ('yes', '1', 'true', 'on')
+    create_safety_backup = request.form.get('create_safety_backup') in ('yes', '1', 'true', 'on')
+
+    staged_upload = None
+    cleanup_source = False
+    if source_type == 'upload':
+        upload_file = request.files.get('backup_file')
+        if not upload_file or not upload_file.filename:
+            msg = "Please select a backup file (.sql, .sql.gz, or .tar.gz) to upload."
+            if wants_json:
+                return jsonify({'success': False, 'message': msg}), 400
+            flash(msg, 'danger')
+            return redirect(url_for('backups'))
+
+        lower_name = upload_file.filename.lower()
+        if lower_name.endswith('.tar.gz'):
+            ext = '.tar.gz'
+        elif lower_name.endswith('.sql.gz'):
+            ext = '.sql.gz'
+        elif lower_name.endswith('.sql'):
+            ext = '.sql'
+        else:
+            msg = "Unsupported backup file extension. Allowed: .sql, .sql.gz, .tar.gz"
+            if wants_json:
+                return jsonify({'success': False, 'message': msg}), 400
+            flash(msg, 'danger')
+            return redirect(url_for('backups'))
+
+        os.makedirs('/tmp/lite_cpanel_restore', exist_ok=True)
+        staged_upload = os.path.join('/tmp/lite_cpanel_restore', f"upload_{_uuid_mod.uuid4().hex}{ext}")
+        upload_file.save(staged_upload)
+        source_identifier = staged_upload
+        cleanup_source = True
+    else:
+        source_identifier = (request.form.get('source_identifier') or '').strip()
+
+    ok, job_id, msg = start_restore_job(
+        source_type=source_type,
+        backup_type=backup_type,
+        target_name=target_name,
+        source_identifier=source_identifier,
+        clean_replace=clean_replace,
+        create_missing=create_missing,
+        create_safety_backup=create_safety_backup,
+        cleanup_source=cleanup_source,
+    )
+    if not ok and staged_upload and os.path.exists(staged_upload):
+        try:
+            os.remove(staged_upload)
+        except OSError:
+            pass
+
+    if wants_json:
+        return jsonify({'success': ok, 'job_id': job_id, 'message': msg}), (200 if ok else 400)
+
+    flash(msg, 'info' if ok else 'danger')
+    return redirect(url_for('backups'))
+
+
+@app.route('/backups/restore-status/<job_id>')
+@login_required
+def backups_restore_status(job_id):
+    """Returns JSON status of a running or finished backup restore job."""
+    job = get_restore_job_status(job_id)
+    if not job:
+        return jsonify({'status': 'not_found', 'message': 'Restore job not found.'}), 404
+    return jsonify(job)
+
+
+@app.route('/backups/download')
+@login_required
+def backups_download():
+    """Downloads a local backup archive or SQL dump safely."""
+    filename = request.args.get('filename', '')
+    filepath = get_local_backup_filepath(filename)
+    if not filepath:
+        flash("Backup file not found or invalid path.", "danger")
+        return redirect(url_for('backups'))
+    return _flask_send_file(filepath, as_attachment=True, download_name=os.path.basename(filepath))
+
+
+@app.route('/backups/s3-list')
+@login_required
+def backups_s3_list():
+    """Lists restorable backups from the configured S3 / DigitalOcean Spaces bucket."""
+    ok, msg, items = list_s3_backups()
+    return jsonify({'success': ok, 'message': msg, 'items': items}), (200 if ok else 400)
+
+
+@app.route('/backups/ftp-list')
+@login_required
+def backups_ftp_list():
+    """Lists restorable backups from the configured Remote FTP / FTPS / SFTP server."""
+    ok, msg, items = list_ftp_backups()
+    return jsonify({'success': ok, 'message': msg, 'items': items}), (200 if ok else 400)
+
+
+@app.route('/backups/log')
+@login_required
+def backups_log():
+    """Returns the recent tail of /var/log/lite-cpanel-backup.log."""
+    return jsonify({'log': get_backup_log()})
 
 @app.route('/domains/logs/<domain>')
 @login_required
