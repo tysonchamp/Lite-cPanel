@@ -561,7 +561,40 @@ def dashboard():
         'last_backup': "Check Backups Page"
     }
 
-    return render_template('dashboard.html', server_info=server_info, stats=stats, traffic_stats=traffic_stats, os_update=os_update_summary)
+    local_cluster_metrics = {
+        'os': os_info_data.get('pretty_name', 'Linux'),
+        'uptime': uptime_str,
+        'ram_used_gb': stats['ram_used'],
+        'ram_total_gb': stats['ram_total'],
+        'ram_pct': stats['ram_percent'],
+        'disk_used_gb': stats['disk_used'],
+        'disk_total_gb': stats['disk_total'],
+        'disk_pct': stats['disk_percent'],
+        'domains': 0,
+        'databases': 0,
+        'pending_updates': os_update_summary.get('total_count', 0),
+    }
+    try:
+        import domains_mgr
+        import database_mgr
+        local_cluster_metrics['domains'] = len(domains_mgr.get_virtual_hosts(include_docker_domains=True) or [])
+        local_cluster_metrics['databases'] = len(database_mgr.get_databases() or [])
+    except Exception:
+        pass
+
+    import cluster_mgr
+    cluster_local, cluster_nodes, cluster_summary = cluster_mgr.get_fleet_overview(local_metrics=local_cluster_metrics)
+
+    return render_template(
+        'dashboard.html',
+        server_info=server_info,
+        stats=stats,
+        traffic_stats=traffic_stats,
+        os_update=os_update_summary,
+        cluster_local=cluster_local,
+        cluster_nodes=cluster_nodes,
+        cluster_summary=cluster_summary,
+    )
 
 @app.route('/traffic')
 @login_required
@@ -2643,8 +2676,7 @@ def cluster():
             flash(msg, 'success' if ok else 'danger')
         return redirect(url_for('cluster'))
 
-    nodes = cluster_mgr.list_nodes()
-    local_metrics = cluster_mgr.get_local_node_metrics()
+    local_metrics, nodes, fleet_summary = cluster_mgr.get_fleet_overview()
     _, pubkey_path = cluster_mgr.get_migration_pubkey_info()
     pubkey_text = ''
     if os.path.isfile(pubkey_path):
@@ -2654,23 +2686,12 @@ def cluster():
         except OSError:
             pass
 
-    online_count = 1 + sum(1 for n in nodes if n.get('last_status') == 'online')
-    offline_count = sum(1 for n in nodes if n.get('last_status') == 'offline')
-    total_domains = local_metrics.get('domains', 0) + sum((n.get('metrics') or {}).get('domains', 0) for n in nodes)
-    total_pending = local_metrics.get('pending_updates', 0) + sum((n.get('metrics') or {}).get('pending_updates', 0) for n in nodes)
-
     return render_template(
         'cluster.html',
         local_metrics=local_metrics,
         nodes=nodes,
         pubkey_text=pubkey_text,
-        fleet_summary={
-            'total_nodes': 1 + len(nodes),
-            'online': online_count,
-            'offline': offline_count,
-            'total_domains': total_domains,
-            'pending_updates': total_pending,
-        },
+        fleet_summary=fleet_summary,
     )
 
 

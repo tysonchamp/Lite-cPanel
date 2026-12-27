@@ -419,3 +419,47 @@ def get_local_node_metrics():
         pass
     return metrics
 
+
+def get_fleet_overview(local_metrics=None):
+    """Return `(local_metrics, nodes, summary)` for both `/cluster` and `/` dashboard views."""
+    from datetime import datetime
+
+    if local_metrics is None:
+        local_metrics = get_local_node_metrics()
+
+    nodes = list_nodes()
+    for n in nodes:
+        ts = n.get("last_checked") or 0
+        if ts:
+            try:
+                n["last_checked_str"] = datetime.fromtimestamp(float(ts)).strftime("%Y-%m-%d %H:%M")
+            except (TypeError, ValueError, OSError):
+                n["last_checked_str"] = ""
+        else:
+            n["last_checked_str"] = ""
+
+    online_count = 1 + sum(1 for n in nodes if n.get("last_status") == "online")
+    offline_count = sum(1 for n in nodes if n.get("last_status") == "offline")
+    unknown_count = sum(1 for n in nodes if n.get("last_status") not in ("online", "offline"))
+    total_domains = int(local_metrics.get("domains") or 0) + sum(
+        int((n.get("metrics") or {}).get("domains") or 0) for n in nodes
+    )
+    total_databases = int(local_metrics.get("databases") or 0) + sum(
+        int((n.get("metrics") or {}).get("databases") or 0) for n in nodes
+    )
+    total_pending = int(local_metrics.get("pending_updates") or 0) + sum(
+        int((n.get("metrics") or {}).get("pending_updates") or 0) for n in nodes
+    )
+
+    summary = {
+        "total_nodes": 1 + len(nodes),
+        "remote_count": len(nodes),
+        "online": online_count,
+        "offline": offline_count,
+        "unknown": unknown_count,
+        "total_domains": total_domains,
+        "total_databases": total_databases,
+        "pending_updates": total_pending,
+    }
+    return local_metrics, nodes, summary
+
