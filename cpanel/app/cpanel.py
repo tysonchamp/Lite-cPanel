@@ -1,4 +1,4 @@
-from flask import Flask, render_template, request, redirect, url_for, session, flash, jsonify
+from flask import Flask, render_template, request, redirect, url_for, session, flash, jsonify, Response, stream_with_context
 import os
 import glob
 import json
@@ -49,7 +49,8 @@ except Exception:
     pass
 
 import psutil
-from auth import check_system_password, login_required
+from auth import check_system_password, change_system_password, login_required
+import os_updates_mgr
 from dotenv import load_dotenv
 from flask_wtf.csrf import CSRFProtect
 
@@ -334,6 +335,160 @@ def logout():
     flash('You have been logged out.', 'info')
     return redirect(url_for('login'))
 
+
+def _handle_self_password_update():
+    """Validate and apply a password change for the currently logged-in account."""
+    username = session.get('username') or ''
+    current_password = request.form.get('current_password') or ''
+    new_password = request.form.get('new_password') or ''
+    confirm_password = request.form.get('confirm_password') or ''
+
+    if not current_password or not new_password or not confirm_password:
+        flash('All password fields are required.', 'danger')
+        return False
+
+    if new_password != confirm_password:
+        flash('New password and confirmation do not match.', 'danger')
+        return False
+
+    ok, msg = change_system_password(
+        username,
+        new_password,
+        current_password=current_password,
+        verify_current=True,
+    )
+    flash(msg, 'success' if ok else 'danger')
+    return ok
+
+
+@app.route('/account/password', methods=['GET', 'POST'])
+@login_required
+def account_password():
+    if request.method == 'POST':
+        _handle_self_password_update()
+        return redirect(url_for('account_password'))
+    return render_template('account_password.html')
+
+
+@app.route('/account/change-password', methods=['POST'])
+@login_required
+def change_own_password():
+    next_url = request.form.get('next') or ''
+    if not next_url.startswith('/') or next_url.startswith('//'):
+        next_url = url_for('dashboard')
+    _handle_self_password_update()
+    return redirect(next_url)
+
+
+# --- OS Updates (APT) & Server Reboot ---
+
+def _os_updates_stream_response(gen):
+    return Response(
+        stream_with_context(gen),
+        mimetype='application/x-ndjson',
+        headers={
+            'Cache-Control': 'no-cache',
+            'X-Accel-Buffering': 'no',
+        },
+    )
+
+
+@app.route('/server-updates')
+@login_required
+def server_updates():
+    os_info = os_updates_mgr.get_os_info()
+    cached = os_updates_mgr.load_cached_updates()
+    if cached is None:
+        cached = os_updates_mgr.list_upgradable_packages(run_apt_update=False)
+    return render_template(
+        'server_updates.html',
+        os_info=os_info,
+        updates_data=cached,
+        autoupdate=os_updates_mgr.get_autoupdate_settings(),
+        autoupdate_presets=os_updates_mgr.AUTOUPDATE_SCHEDULE_PRESETS,
+    )
+
+
+@app.route('/server-updates/check', methods=['POST'])
+@login_required
+def server_updates_check():
+    return _os_updates_stream_response(os_updates_mgr.apt_update_stream_generator())
+
+
+@app.route('/server-updates/upgrade', methods=['POST'])
+@login_required
+def server_updates_upgrade():
+    payload = request.get_json(silent=True) if request.is_json else None
+    if payload is None:
+        mode = (request.form.get('mode') or 'all').strip().lower()
+        raw_pkgs = request.form.getlist('packages')
+        if len(raw_pkgs) == 1 and raw_pkgs[0].strip().startswith('['):
+            try:
+                raw_pkgs = json.loads(raw_pkgs[0])
+            except ValueError:
+                raw_pkgs = []
+    else:
+        mode = str(payload.get('mode') or 'all').strip().lower()
+        raw_pkgs = payload.get('packages') or []
+    return _os_updates_stream_response(os_updates_mgr.apt_upgrade_stream_generator(mode=mode, selected_packages=raw_pkgs))
+
+
+@app.route('/api/server-updates/status')
+@login_required
+def server_updates_status():
+    cached = os_updates_mgr.load_cached_updates()
+    if cached is None:
+        cached = os_updates_mgr.list_upgradable_packages(run_apt_update=False)
+    return jsonify({
+        'success': True,
+        'summary': os_updates_mgr.get_os_updates_summary(refresh=False),
+        'data': cached,
+    })
+
+
+@app.route('/server-updates/reboot', methods=['POST'])
+@login_required
+def server_updates_reboot():
+    payload = request.get_json(silent=True) if request.is_json else request.form
+    confirm = str((payload or {}).get('confirm') or '').strip().upper()
+    if confirm != 'REBOOT':
+        return jsonify({'success': False, 'message': 'Please type REBOOT to confirm server restart.'}), 400
+    ok, msg = os_updates_mgr.trigger_server_reboot(delay_seconds=2)
+    return jsonify({'success': ok, 'message': msg}), (200 if ok else 409)
+
+
+@app.route('/server-updates/auto-settings', methods=['POST'])
+@login_required
+def server_updates_auto_settings():
+    ok, msg = os_updates_mgr.save_autoupdate_settings({
+        'enabled': request.form.get('enabled') == '1',
+        'schedule_preset': request.form.get('schedule_preset', 'daily_03'),
+        'include_kernel': request.form.get('include_kernel') == '1',
+        'auto_reboot': request.form.get('auto_reboot') == '1',
+        'reboot_window_hour': request.form.get('reboot_window_hour', 3),
+        'telegram_bot_token': request.form.get('telegram_bot_token', ''),
+        'telegram_chat_id': request.form.get('telegram_chat_id', ''),
+        'notify_email': request.form.get('notify_email', ''),
+        'smtp_host': request.form.get('smtp_host', ''),
+        'smtp_port': request.form.get('smtp_port', 587),
+        'smtp_user': request.form.get('smtp_user', ''),
+        'smtp_pass': request.form.get('smtp_pass', ''),
+        'smtp_tls': request.form.get('smtp_tls') == '1',
+    })
+    flash(msg, 'success' if ok else 'danger')
+    return redirect(url_for('server_updates') + '#autoUpdateCard')
+
+
+@app.route('/server-updates/test-notify', methods=['POST'])
+@login_required
+def server_updates_test_notify():
+    import socket
+    ok, msg = os_updates_mgr.send_update_notification(
+        'Lite cPanel Test Notification',
+        f'OS Auto-Update notifications are working on {socket.gethostname()}.',
+    )
+    return jsonify({'success': ok, 'message': msg}), (200 if ok else 400)
+
 @app.route('/dashboard')
 @login_required
 def dashboard():
@@ -386,6 +541,9 @@ def dashboard():
         ports = sorted(list(set(ports)))
     except: pass
 
+    os_info_data = os_updates_mgr.get_os_info()
+    os_update_summary = os_updates_mgr.get_os_updates_summary(refresh=False)
+
     server_info = {
         'hostname': hostname,
         'ip_address': ip_address,
@@ -393,7 +551,7 @@ def dashboard():
         'processor': DASHBOARD_CACHE.get('cpu_model', 'Unknown'),
         'cpu_cores': psutil.cpu_count(logical=True),
         'cpu_freq': f"{psutil.cpu_freq().current:.0f} MHz" if psutil.cpu_freq() else "N/A",
-        'os': "Linux", # Simplified for speed, can be improved
+        'os': os_info_data.get('pretty_name', 'Linux'),
         'kernel': platform.release(),
         'platform': f"{platform.machine()} {platform.system()}",
         'uptime': uptime_str,
@@ -403,7 +561,7 @@ def dashboard():
         'last_backup': "Check Backups Page"
     }
 
-    return render_template('dashboard.html', server_info=server_info, stats=stats, traffic_stats=traffic_stats)
+    return render_template('dashboard.html', server_info=server_info, stats=stats, traffic_stats=traffic_stats, os_update=os_update_summary)
 
 @app.route('/traffic')
 @login_required

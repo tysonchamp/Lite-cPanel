@@ -131,6 +131,47 @@
     </div>
 </div>
 
+<div class="row g-4 mt-2">
+    <div class="col-12">
+        <div class="card shadow-sm border-0">
+            <div class="card-body py-3 d-flex flex-wrap justify-content-between align-items-center gap-3">
+                <div class="d-flex align-items-center gap-3">
+                    <div class="rounded-3 bg-primary-subtle text-primary p-2 px-3">
+                        <i class="fas fa-box-open fa-lg"></i>
+                    </div>
+                    <div>
+                        <div class="d-flex flex-wrap align-items-center gap-2">
+                            <span class="fw-bold small text-uppercase text-muted">OS Updates (APT)</span>
+                            {% if os_update.update_available %}
+                                <span class="badge bg-warning text-dark"><i class="fas fa-arrow-circle-up me-1"></i>{{ os_update.total_count }} Available</span>
+                                {% if os_update.security_count > 0 %}
+                                    <span class="badge bg-danger"><i class="fas fa-shield-alt me-1"></i>{{ os_update.security_count }} Security</span>
+                                {% endif %}
+                            {% else %}
+                                <span class="badge bg-success"><i class="fas fa-check-circle me-1"></i>Up to Date</span>
+                            {% endif %}
+                            {% if os_update.reboot_required %}
+                                <span class="badge bg-danger-subtle text-danger border border-danger-subtle"><i class="fas fa-exclamation-triangle me-1"></i>Reboot Required</span>
+                            {% endif %}
+                        </div>
+                        <div class="small text-muted mt-1">
+                            {{ os_update.os_name }} &middot; Kernel <code class="small">{{ os_update.kernel }}</code> &middot; Checked: {{ os_update.checked_at }}
+                        </div>
+                    </div>
+                </div>
+                <div class="d-flex flex-wrap gap-2">
+                    <a href="{{ url_for('server_updates') }}" class="btn btn-sm btn-outline-primary">
+                        <i class="fas fa-box-open me-1"></i> Manage Updates
+                    </a>
+                    <button type="button" class="btn btn-sm btn-outline-danger" onclick="openGlobalRebootModal()">
+                        <i class="fas fa-power-off me-1"></i> Reboot Server
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
 <!-- Detailed Server Information Section -->
 <div class="row g-4 mt-2">
     <div class="col-12">
