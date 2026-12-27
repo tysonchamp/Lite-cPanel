@@ -6,7 +6,9 @@
 <div class="row g-4">
     <div class="col-md-4">
         <div class="stat-card">
-            <i class="fas fa-microchip"></i>
+            <div class="stat-card-icon bg-primary-subtle text-primary">
+                <i class="fas fa-microchip"></i>
+            </div>
             <h3>CPU Usage</h3>
             <p id="cpuStat">{{ stats.cpu }}%</p>
             <div class="progress-bar-custom">
@@ -16,7 +18,9 @@
     </div>
     <div class="col-md-4">
         <div class="stat-card">
-            <i class="fas fa-memory"></i>
+            <div class="stat-card-icon bg-info-subtle text-info">
+                <i class="fas fa-memory"></i>
+            </div>
             <h3>RAM Usage</h3>
             <p id="ramStat">{{ stats.ram_used }} GB / {{ stats.ram_total }} GB</p>
             <div class="progress-bar-custom">
@@ -26,7 +30,9 @@
     </div>
     <div class="col-md-4">
         <div class="stat-card">
-            <i class="fas fa-hdd"></i>
+            <div class="stat-card-icon bg-warning-subtle text-warning">
+                <i class="fas fa-hdd"></i>
+            </div>
             <h3>Disk Usage</h3>
             <p id="diskStat">{{ stats.disk_used }} GB / {{ stats.disk_total }} GB</p>
             <div class="progress-bar-custom">
@@ -176,7 +182,7 @@
 <div class="row g-4 mt-2">
     <div class="col-12">
         <div class="card shadow-sm border-0">
-            <div class="card-header bg-white border-bottom">
+            <div class="card-header border-bottom">
                 <h6 class="mb-0 fw-bold"><i class="fas fa-info-circle me-2 text-primary"></i>Server Specifications</h6>
             </div>
             <div class="card-body py-4">
