@@ -56,6 +56,9 @@
                     {% endif %}
                     <span class="badge bg-light text-dark border">{{ cluster_summary.total_domains }} Site{{ 's' if cluster_summary.total_domains != 1 else '' }}</span>
                     <span class="badge bg-light text-dark border">{{ cluster_summary.total_databases }} DB{{ 's' if cluster_summary.total_databases != 1 else '' }}</span>
+                    {% if s3_storages %}
+                    <span class="badge bg-info-subtle text-info border border-info-subtle">{{ s3_storages|length }} S3 Bucket{{ 's' if s3_storages|length != 1 else '' }}</span>
+                    {% endif %}
                     {% if cluster_summary.pending_updates > 0 %}
                     <span class="badge bg-warning text-dark">{{ cluster_summary.pending_updates }} Pending Updates</span>
                     {% endif %}
@@ -162,6 +165,37 @@
                                     </button>
                                     <a href="{{ n.panel_url }}" target="_blank" rel="noopener" class="btn btn-sm btn-outline-secondary py-0 px-1" title="Open Remote Panel">
                                         <i class="fas fa-external-link-alt fa-xs"></i>
+                                    </a>
+                                </td>
+                            </tr>
+                            {% endfor %}
+                            {% for s in s3_storages or [] %}
+                            <tr>
+                                <td class="ps-3">
+                                    <span class="fw-bold">{{ s.name }}</span>
+                                    <span class="badge bg-info-subtle text-info border ms-1" style="font-size: 10px;">S3 / {{ s.provider_label }}</span>
+                                    <div class="text-muted font-monospace text-truncate" style="max-width: 240px; font-size: 10px;">{{ s.bucket or 'All buckets' }}{% if s.endpoint_url %} &middot; {{ s.endpoint_url }}{% endif %}</div>
+                                </td>
+                                <td>
+                                    {% if s.last_status == 'connected' %}
+                                    <span class="badge bg-success" style="font-size: 10px;">CONNECTED</span>
+                                    {% elif s.last_status == 'error' %}
+                                    <span class="badge bg-danger" style="font-size: 10px;" title="{{ s.last_error }}">ERROR</span>
+                                    {% else %}
+                                    <span class="badge bg-secondary" style="font-size: 10px;">UNKNOWN</span>
+                                    {% endif %}
+                                </td>
+                                <td class="text-muted small">{{ s.provider_label }} ({{ s.region or 'default' }})</td>
+                                <td colspan="2" class="text-muted small">
+                                    {% if s.last_status == 'connected' %}
+                                    <strong>{{ s.stats.object_count or 0 }}{{ '+' if s.stats.truncated else '' }}</strong> objects ({{ s.total_size_str }})
+                                    {% else %}—{% endif %}
+                                </td>
+                                <td class="text-muted small">{{ s.stats.bucket_count or (1 if s.bucket else 0) }} bucket(s)</td>
+                                <td class="text-end pe-3 text-nowrap">
+                                    <small class="text-muted me-2">{{ s.last_checked_str or 'Never' }}</small>
+                                    <a href="{{ url_for('cluster_s3_browser', storage_id=s.id) }}" class="btn btn-sm btn-outline-success py-0 px-2" title="Browse S3 Files">
+                                        <i class="fas fa-folder-open fa-xs me-1"></i>Files
                                     </a>
                                 </td>
                             </tr>

@@ -583,7 +583,9 @@ def dashboard():
         pass
 
     import cluster_mgr
+    import s3_mgr
     cluster_local, cluster_nodes, cluster_summary = cluster_mgr.get_fleet_overview(local_metrics=local_cluster_metrics)
+    s3_storages = s3_mgr.list_storages()
 
     return render_template(
         'dashboard.html',
@@ -594,6 +596,7 @@ def dashboard():
         cluster_local=cluster_local,
         cluster_nodes=cluster_nodes,
         cluster_summary=cluster_summary,
+        s3_storages=s3_storages,
     )
 
 @app.route('/traffic')
@@ -2652,6 +2655,7 @@ def git_webhook_api(token):
 @login_required
 def cluster():
     import cluster_mgr
+    import s3_mgr
 
     if request.method == 'POST':
         action = (request.form.get('action') or '').strip()
@@ -2691,9 +2695,40 @@ def cluster():
         elif action == 'delete_node':
             ok, msg = cluster_mgr.delete_node(request.form.get('node_id'))
             flash(msg, 'success' if ok else 'danger')
+        elif action == 'add_s3':
+            ok, msg = s3_mgr.add_storage(
+                name=request.form.get('name'),
+                provider=request.form.get('provider', 'custom'),
+                endpoint_url=request.form.get('endpoint_url', ''),
+                region=request.form.get('region', ''),
+                bucket=request.form.get('bucket', ''),
+                base_prefix=request.form.get('base_prefix', ''),
+                access_key=request.form.get('access_key', ''),
+                secret_key=request.form.get('secret_key', ''),
+                tags=request.form.get('tags', ''),
+            )
+            flash(msg, 'success' if ok else 'danger')
+        elif action == 'edit_s3':
+            ok, msg = s3_mgr.update_storage(
+                storage_id=request.form.get('storage_id'),
+                name=request.form.get('name'),
+                provider=request.form.get('provider', 'custom'),
+                endpoint_url=request.form.get('endpoint_url', ''),
+                region=request.form.get('region', ''),
+                bucket=request.form.get('bucket', ''),
+                base_prefix=request.form.get('base_prefix', ''),
+                access_key=request.form.get('access_key', ''),
+                secret_key=request.form.get('secret_key', ''),
+                tags=request.form.get('tags', ''),
+            )
+            flash(msg, 'success' if ok else 'danger')
+        elif action == 'delete_s3':
+            ok, msg = s3_mgr.delete_storage(request.form.get('storage_id'))
+            flash(msg, 'success' if ok else 'danger')
         return redirect(url_for('cluster'))
 
     local_metrics, nodes, fleet_summary = cluster_mgr.get_fleet_overview()
+    s3_storages = s3_mgr.list_storages()
     _, pubkey_path = cluster_mgr.get_migration_pubkey_info()
     pubkey_text = ''
     if os.path.isfile(pubkey_path):
@@ -2707,9 +2742,200 @@ def cluster():
         'cluster.html',
         local_metrics=local_metrics,
         nodes=nodes,
+        s3_storages=s3_storages,
+        s3_providers=s3_mgr.S3_PROVIDERS,
         pubkey_text=pubkey_text,
         fleet_summary=fleet_summary,
     )
+
+
+@app.route('/api/cluster/s3/check', methods=['POST'])
+@login_required
+def api_cluster_s3_check():
+    import s3_mgr
+    payload = request.get_json(silent=True) if request.is_json else request.form
+    storage_id = (payload or {}).get('storage_id')
+    ok, err, stats = s3_mgr.check_storage_health(storage_id)
+    return jsonify({'success': ok, 'error': err, 'stats': stats}), (200 if ok else 400)
+
+
+@app.route('/cluster/s3/<storage_id>')
+@login_required
+def cluster_s3_browser(storage_id):
+    import s3_mgr
+    storage = s3_mgr.get_storage_public(storage_id)
+    if not storage:
+        flash('Object storage profile not found.', 'danger')
+        return redirect(url_for('cluster'))
+    req_bucket = (request.args.get('bucket') or storage.get('bucket') or '').strip()
+    req_prefix = (request.args.get('prefix') or storage.get('base_prefix') or '').strip().strip('/')
+    return render_template(
+        'cluster_s3.html',
+        storage=storage,
+        initial_bucket=req_bucket,
+        initial_prefix=(req_prefix + '/') if req_prefix else '',
+    )
+
+
+@app.route('/api/cluster/s3/<storage_id>/list')
+@login_required
+def api_cluster_s3_list(storage_id):
+    import s3_mgr
+    bucket = request.args.get('bucket', '')
+    prefix = request.args.get('prefix', '')
+    search = request.args.get('search', '')
+    token = request.args.get('token', '')
+    ok, msg, data = s3_mgr.list_objects(storage_id, bucket=bucket, prefix=prefix, search=search, continuation_token=token)
+    return jsonify({'success': ok, 'message': msg, 'data': data}), (200 if ok else 400)
+
+
+@app.route('/api/cluster/s3/<storage_id>/upload', methods=['POST'])
+@login_required
+def api_cluster_s3_upload(storage_id):
+    import s3_mgr
+    bucket = request.form.get('bucket', '')
+    prefix = request.form.get('prefix', '')
+    files = request.files.getlist('files')
+    if not files:
+        f = request.files.get('file')
+        if f:
+            files = [f]
+    if not files:
+        return jsonify({'success': False, 'message': 'No files selected for upload.'}), 400
+
+    uploaded = 0
+    errors = []
+    for f in files:
+        if not f or not f.filename:
+            continue
+        ok, msg = s3_mgr.upload_fileobj(storage_id, bucket, prefix, f.filename, f.stream)
+        if ok:
+            uploaded += 1
+        else:
+            errors.append(msg)
+    if errors and not uploaded:
+        return jsonify({'success': False, 'message': errors[0]}), 400
+    msg = f"Uploaded {uploaded} file(s)." + (f" Warnings: {'; '.join(errors)}" if errors else '')
+    return jsonify({'success': True, 'message': msg})
+
+
+@app.route('/api/cluster/s3/<storage_id>/folder', methods=['POST'])
+@login_required
+def api_cluster_s3_folder(storage_id):
+    import s3_mgr
+    data = request.get_json(silent=True) or request.form
+    ok, msg = s3_mgr.create_folder(storage_id, data.get('bucket', ''), data.get('prefix', ''))
+    return jsonify({'success': ok, 'message': msg}), (200 if ok else 400)
+
+
+@app.route('/api/cluster/s3/<storage_id>/text', methods=['GET', 'POST'])
+@login_required
+def api_cluster_s3_text(storage_id):
+    import s3_mgr
+    if request.method == 'GET':
+        bucket = request.args.get('bucket', '')
+        key = request.args.get('key', '')
+        ok, msg, content = s3_mgr.read_text_object(storage_id, bucket, key)
+        return jsonify({'success': ok, 'message': msg, 'content': content}), (200 if ok else 400)
+    data = request.get_json(silent=True) or request.form
+    ok, msg = s3_mgr.write_text_object(storage_id, data.get('bucket', ''), data.get('key', ''), data.get('content', ''))
+    return jsonify({'success': ok, 'message': msg}), (200 if ok else 400)
+
+
+@app.route('/cluster/s3/<storage_id>/download')
+@login_required
+def cluster_s3_download(storage_id):
+    import s3_mgr
+    bucket = request.args.get('bucket', '')
+    key = request.args.get('key', '')
+    try:
+        body, ctype, clen, filename = s3_mgr.open_object_stream(storage_id, bucket, key)
+    except Exception as exc:
+        flash(f'Download failed: {exc}', 'danger')
+        return redirect(url_for('cluster_s3_browser', storage_id=storage_id, bucket=bucket))
+
+    def _gen():
+        try:
+            for chunk in body.iter_chunks(chunk_size=256 * 1024):
+                yield chunk
+        finally:
+            body.close()
+
+    headers = {'Content-Disposition': f'attachment; filename="{filename}"'}
+    if clen is not None:
+        headers['Content-Length'] = str(clen)
+    return Response(stream_with_context(_gen()), mimetype=ctype, headers=headers)
+
+
+@app.route('/api/cluster/s3/<storage_id>/presign', methods=['POST'])
+@login_required
+def api_cluster_s3_presign(storage_id):
+    import s3_mgr
+    data = request.get_json(silent=True) or request.form
+    ok, msg, url = s3_mgr.generate_presigned_url(
+        storage_id,
+        data.get('bucket', ''),
+        data.get('key', ''),
+        expires_in=data.get('expires_in', 3600),
+    )
+    return jsonify({'success': ok, 'message': msg, 'url': url}), (200 if ok else 400)
+
+
+@app.route('/api/cluster/s3/<storage_id>/rename', methods=['POST'])
+@login_required
+def api_cluster_s3_rename(storage_id):
+    import s3_mgr
+    data = request.get_json(silent=True) or request.form
+    move = str(data.get('move', 'true')).strip().lower() in ('1', 'true', 'yes')
+    ok, msg = s3_mgr.copy_or_move_object(storage_id, data.get('bucket', ''), data.get('src_key', ''), data.get('dst_key', ''), move=move)
+    return jsonify({'success': ok, 'message': msg}), (200 if ok else 400)
+
+
+@app.route('/api/cluster/s3/<storage_id>/delete', methods=['POST'])
+@login_required
+def api_cluster_s3_delete(storage_id):
+    import s3_mgr
+    data = request.get_json(silent=True) or {}
+    ok, msg = s3_mgr.delete_objects(
+        storage_id,
+        data.get('bucket', ''),
+        keys=data.get('keys') or [],
+        prefixes=data.get('prefixes') or [],
+    )
+    return jsonify({'success': ok, 'message': msg}), (200 if ok else 400)
+
+
+@app.route('/api/cluster/s3/<storage_id>/acl', methods=['POST'])
+@login_required
+def api_cluster_s3_acl(storage_id):
+    import s3_mgr
+    data = request.get_json(silent=True) or request.form
+    ok, msg = s3_mgr.set_object_acl(storage_id, data.get('bucket', ''), data.get('key', ''), data.get('acl', 'private'))
+    return jsonify({'success': ok, 'message': msg}), (200 if ok else 400)
+
+
+@app.route('/api/cluster/s3/<storage_id>/bucket', methods=['POST'])
+@login_required
+def api_cluster_s3_create_bucket(storage_id):
+    import s3_mgr
+    data = request.get_json(silent=True) or request.form
+    ok, msg = s3_mgr.create_bucket(storage_id, data.get('bucket', ''))
+    return jsonify({'success': ok, 'message': msg}), (200 if ok else 400)
+
+
+@app.route('/api/cluster/s3/<storage_id>/server-sync', methods=['POST'])
+@login_required
+def api_cluster_s3_server_sync(storage_id):
+    import s3_mgr
+    data = request.get_json(silent=True) or request.form
+    ok, msg = s3_mgr.sync_server_and_s3(
+        storage_id,
+        data.get('bucket', ''),
+        data.get('direction', 'push'),
+        data.get('server_path', ''),
+        data.get('s3_target', ''),
+    )
+    return jsonify({'success': ok, 'message': msg}), (200 if ok else 400)
 
 
 @app.route('/api/cluster/check', methods=['POST'])
